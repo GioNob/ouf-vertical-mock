@@ -21,8 +21,8 @@ type problem struct {
 
 var (
 	badPosition = &problem{400, "INVALID_POSITION"}
-	expired     = &problem{410, "SOURCE_CURSOR_EXPIRED"}
-	oldEpoch    = &problem{410, "SOURCE_CURSOR_EXPIRED"}
+	expired     = &problem{410, "CURSOR_EXPIRED"}
+	oldEpoch    = &problem{410, "CURSOR_EXPIRED"}
 	unavailable = &problem{503, "SOURCE_UNAVAILABLE"}
 	unknown     = &problem{404, "UNKNOWN_COLLECTION"}
 	invalid     = &problem{400, "INVALID_COMMAND"}

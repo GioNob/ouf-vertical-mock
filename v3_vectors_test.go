@@ -41,7 +41,10 @@ func TestV3CanonicalRevisionVectors(t *testing.T) {
 }
 
 func TestV3FixtureJournal(t *testing.T) {
-	l := newLab(t)
+	l := newLabWithFixtures(t, true)
+	if l.Format != "ouf.vertical-mock-journal.v2" {
+		t.Fatal("fixture journal must declare v2")
+	}
 	const explicit = "edicole"
 	base := l.command("inject", `{"collection":"edicole","kind":"create","id":"A","revision":9007199254740992}`)
 	updated := l.inject(explicit, "update", "A")

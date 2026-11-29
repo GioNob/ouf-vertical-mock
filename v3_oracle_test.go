@@ -198,3 +198,28 @@ func (m *v3Oracle) stageSnapshot(t *testing.T, p v3Page, generation int64, want 
 	m.pending = nil
 	return "COMPLETE"
 }
+
+func TestV3R11CompleteSnapshotWithOlderRevision(t *testing.T) {
+	const epoch, id = "epoch", "v3-stale-presence"
+	at := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	page := func(snapshotID string, after time.Duration, items ...v3Item) v3Page {
+		complete := true
+		return v3Page{Epoch: epoch, SchemaVersion: "schema", SnapshotID: &snapshotID,
+			SnapshotAt: at.Add(after), SnapshotComplete: &complete, Items: items}
+	}
+	old := v3Item{ID: id, Op: "UPSERT", Revision: 7, ChangedAt: at.Format(time.RFC3339Nano)}
+	current := old
+	current.Revision = 12
+	current.ChangedAt = at.Add(time.Second).Format(time.RFC3339Nano)
+	m := newV3Oracle()
+	m.snapshot(t, []v3Page{page("active", time.Second, current)}, 1, map[string]string{id: "APPLIED"})
+	m.snapshot(t, []v3Page{page("absent", 2*time.Second)}, 2, map[string]string{id: "RETIRED"})
+	retired, effects := m.state(epoch, id), len(m.effects)
+
+	stale := page("stale", 3*time.Second, old)
+	got := m.stageSnapshot(t, stale, 3, map[string]string{id: "SUPERSEDED"})
+	if got != "COMPLETE" || m.generation != 3 || retired.retiredBy != "ABSENCE" || retired.revision != current.Revision ||
+		m.state(epoch, id) != retired || len(m.effects) != effects {
+		t.Fatal("validated older presence changed the retired object or produced an effect")
+	}
+}

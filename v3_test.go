@@ -23,10 +23,11 @@ import (
 // The same public probe runs against the in-process HTTP server and a
 // supplier URL. Fixture provisioning is the only replaceable part.
 type v3Suite struct {
-	base    *url.URL
-	client  *http.Client
-	bearer  string
-	fixture func(*testing.T, string, object)
+	base           *url.URL
+	client         *http.Client
+	bearer         string
+	fixture        func(*testing.T, string, object)
+	exactRevisions bool
 }
 
 type v3Collection struct {
@@ -210,7 +211,14 @@ func (s v3Suite) do(t *testing.T, operation, collection string, args object) {
 }
 
 func TestV3Mock(t *testing.T) {
-	lab := newLab(t)
+	_, s := newV3MockSuite(t)
+	s.exactRevisions = true
+	s.run(t, true, "")
+}
+
+func newV3MockSuite(t *testing.T) (*lab, v3Suite) {
+	t.Helper()
+	lab := newLabWithFixtures(t, true)
 	reader, admin := rand.Text(), rand.Text()
 	lab.cfg.ReadToken = sha256.Sum256([]byte(reader))
 	lab.cfg.AdminToken = sha256.Sum256([]byte(admin))
@@ -238,7 +246,31 @@ func TestV3Mock(t *testing.T) {
 		}
 		post(operation, args)
 	}
-	s.run(t, true, "")
+	return lab, s
+}
+
+func TestV3WatermarkWithChangedAtRevisionAndShortLateness(t *testing.T) {
+	const collection = "edicole"
+	for _, maxLateness := range []string{"PT0.25S", "PT0S"} {
+		t.Run(maxLateness, func(t *testing.T) {
+			lab, s := newV3MockSuite(t)
+			s.do(t, "rate", collection, object{"late": 0, "maxLateness": maxLateness})
+			fixture := s.fixture
+			s.fixture = func(t *testing.T, operation string, args object) {
+				t.Helper()
+				kind, _ := args["kind"].(string)
+				if operation == "inject" && (kind == "create" || kind == "late" || kind == "update") {
+					v3Require(t, args["revision"] == nil, "probe requested an explicit source revision")
+					fixture(t, "clock", object{"advance": "PT0.000001S"})
+					lab.Lock()
+					args["revision"] = lab.now().UnixMicro()
+					lab.Unlock()
+				}
+				fixture(t, operation, args)
+			}
+			s.watermarkRules(t, s.collection(t, collection))
+		})
+	}
 }
 
 func TestV3Endpoint(t *testing.T) {

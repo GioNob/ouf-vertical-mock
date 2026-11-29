@@ -27,12 +27,17 @@ type lab struct {
 
 func newLab(t *testing.T) *lab {
 	t.Helper()
+	return newLabWithFixtures(t, false)
+}
+
+func newLabWithFixtures(t *testing.T, fixtures bool) *lab {
+	t.Helper()
 	l := &lab{T: t, clock: time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)}
 	d, err := os.ReadFile("examples/domain-lab.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := config{Dir: t.TempDir(), Retention: 7 * 24 * time.Hour, Cycle: time.Minute, MaxLate: 10 * time.Minute, ClockControl: true, Seed: 73,
+	c := config{Dir: t.TempDir(), Retention: 7 * 24 * time.Hour, Cycle: time.Minute, MaxLate: 10 * time.Minute, ClockControl: true, V3Fixtures: fixtures, Seed: 73,
 		ReadToken: sha256.Sum256([]byte("reader")), AdminToken: sha256.Sum256([]byte("admin"))}
 	c.DomainFile = filepath.Join(t.TempDir(), "domain.json")
 	if err := os.WriteFile(c.DomainFile, d, 0600); err != nil {
@@ -56,6 +61,48 @@ func (l *lab) restart() {
 		l.Fatal(err)
 	}
 	l.store = s
+}
+
+func TestV3FixturesDoNotChangeLegacyJournal(t *testing.T) {
+	l := newLab(t)
+	l.inject("edicole", "create", "original")
+	l.inject("cantieri", "create", "visible")
+	before, err := os.ReadFile(l.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(bytes.SplitN(before, []byte("\n"), 2)[0], []byte(`"format":"ouf.vertical-mock-journal.v1"`)) {
+		t.Fatal("legacy journal header changed")
+	}
+	for _, payload := range []string{
+		`{"collection":"edicole","kind":"conflict","id":"original"}`,
+		`{"collection":"cantieri","kind":"hide","id":"visible"}`,
+		`{"collection":"edicole","kind":"create","id":"max","revision":9223372036854775807}`,
+	} {
+		l.request("POST", "/admin/inject", payload, "admin", 400)
+	}
+	if err := l.lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	c := l.cfg
+	c.V3Fixtures = true
+	if s, err := openStore(c, func() time.Time { return l.clock }); err == nil {
+		s.lock.Close()
+		t.Fatal("fixture mode opened a legacy journal")
+	}
+	after, err := os.ReadFile(l.path)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("fixture requests modified the legacy journal: %v", err)
+	}
+	reopened, err := openStore(l.cfg, func() time.Time { return l.clock })
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.store = reopened
+	l.inject("edicole", "update", "original")
+	if p := l.page(itemsURL + "?mode=SNAPSHOT"); len(p.Items) != 1 || p.Items[0].ID != "original" || p.Items[0].Revision != 2 {
+		t.Fatalf("legacy state was not preserved: %+v", p.Items)
+	}
 }
 
 func (l *lab) request(method, path, body, token string, status int) *httptest.ResponseRecorder {
@@ -384,8 +431,8 @@ func TestCanonicalVectors(t *testing.T) {
 
 func (l *lab) expiry(path, token, reason string) {
 	l.Helper()
-	r := decode[struct{ Code, Reason, Epoch string }](l.T, l.request("GET", path, "", token, 410))
-	if r.Code != "SOURCE_CURSOR_EXPIRED" || r.Reason != reason || (reason == "EPOCH_CHANGED" && r.Epoch != l.Epoch) {
+	r := decode[struct{ Code, SourceCode, Reason, Epoch string }](l.T, l.request("GET", path, "", token, 410))
+	if r.Code != "CURSOR_EXPIRED" || r.SourceCode != "SOURCE_CURSOR_EXPIRED" || r.Reason != reason || (reason == "EPOCH_CHANGED" && r.Epoch != l.Epoch) {
 		l.Fatalf("unexpected expiry: %+v", r)
 	}
 }

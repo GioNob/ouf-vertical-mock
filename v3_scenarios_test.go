@@ -193,12 +193,21 @@ func (s v3Suite) advance(t *testing.T, by string) {
 	s.do(t, "clock", "", object{"advance": by})
 }
 
-func onlyV3Item(t *testing.T, p v3Page, id string, revision int64, op string) v3Item {
+func v3Delay(t *testing.T, c v3Collection) time.Duration {
 	t.Helper()
-	v3Require(t, len(p.Items) == 1, "expected one %s for %s r%d, received %d items", op, id, revision, len(p.Items))
+	limit, err := duration(c.MaxLateness)
+	v3Require(t, err == nil, "invalid maxLateness for %s", c.Collection)
+	return min(2*time.Second, limit)
+}
+
+func onlyV3Item(t *testing.T, p v3Page, id string, wantRevision int64, op string) v3Item {
+	t.Helper()
+	v3Require(t, len(p.Items) == 1, "expected one %s for %s, received %d items", op, id, len(p.Items))
 	it := p.Items[0]
-	v3Require(t, it.ID == id && it.Revision == revision && it.Op == op,
-		"got %s for %s r%d, wanted %s for %s r%d", it.Op, it.ID, it.Revision, op, id, revision)
+	v3Require(t, it.ID == id && it.Op == op, "got %s for %s, wanted %s for %s", it.Op, it.ID, op, id)
+	if wantRevision != 0 {
+		v3Require(t, it.Revision == wantRevision, "%s revision: got %d, wanted %d", id, it.Revision, wantRevision)
+	}
 	return it
 }
 
@@ -218,32 +227,38 @@ func (s v3Suite) eventRules(t *testing.T, c v3Collection) {
 		return p, it
 	}
 
-	s.inject(t, c, "create", id, object{"revision": first})
+	var create object
+	var wantFirst, wantUpdate, wantReactivation int64
+	if s.exactRevisions {
+		create = object{"revision": first}
+		wantFirst, wantUpdate, wantReactivation = first, first+1, math.MaxInt64
+	}
+	s.inject(t, c, "create", id, create)
 	start := cursor
-	p, original := pull(first, "UPSERT", "APPLIED") // R1
+	p, original := pull(wantFirst, "UPSERT", "APPLIED") // R1
 	replay := s.cursorPage(t, c, start)
 	sameV3Replay(t, p, replay)
 	initial := m.state(c.Epoch, id)
 	m.observe(t, replay, replay.Items[0], "EVENT", 0, "DUPLICATE") // R2, same position
 	s.inject(t, c, "duplicate", id, nil)
-	_, repeated := pull(first, "UPSERT", "DUPLICATE") // R2, separate arrival
+	_, repeated := pull(original.Revision, "UPSERT", "DUPLICATE") // R2, separate arrival
 	v3Require(t, repeated.hash() == original.hash() && m.state(c.Epoch, id) == initial && len(m.effects) == 1, "replay produced effects")
 
 	s.do(t, "schema", c.Collection, object{"action": "add", "name": "v3_extra", "type": "boolean"})
 	s.inject(t, c, "duplicate", id, nil)
-	alternate, _ := pull(first, "UPSERT", "DUPLICATE_REPUBLISHED") // R3
+	alternate, _ := pull(original.Revision, "UPSERT", "DUPLICATE_REPUBLISHED") // R3
 	v3Require(t, alternate.SchemaVersion != p.SchemaVersion, "fixture did not change the rendition")
 	v3Require(t, m.state(c.Epoch, id) == initial && len(m.effects) == 1, "new rendition replaced current state")
 	s.do(t, "schema", c.Collection, object{"action": "revert", "version": p.SchemaVersion})
 	s.inject(t, c, "update", id, nil)
-	_, newer := pull(first+1, "UPSERT", "APPLIED") // R6
-	v3Require(t, m.state(c.Epoch, id).binding == initial.binding && newer.hash() != original.hash(), "R6 lost binding or exact revision")
+	_, newer := pull(wantUpdate, "UPSERT", "APPLIED") // R6
+	v3Require(t, m.state(c.Epoch, id).binding == initial.binding && newer.Revision > original.Revision, "R6 lost its binding or did not advance")
 	before := m.state(c.Epoch, id)
 	// The cursor is held at the last confirmed position on either occurrence.
-	s.inject(t, c, "conflict", id, object{"revision": first})
+	s.inject(t, c, "conflict", id, object{"revision": original.Revision})
 	for range 2 {
 		conflicted := s.cursorPage(t, c, cursor)
-		it := onlyV3Item(t, conflicted, id, first, "DELETE")
+		it := onlyV3Item(t, conflicted, id, original.Revision, "DELETE")
 		m.observe(t, conflicted, it, "EVENT", 0, "CONFLICT") // R4 precedes R3 and R5
 		v3Require(t, m.state(c.Epoch, id) == before && len(m.effects) == 2, "conflicting replay changed the current state")
 	}
@@ -253,24 +268,37 @@ func (s v3Suite) eventRules(t *testing.T, c v3Collection) {
 	m = newV3Oracle()
 	cursor = v3Token(t, s.cursorPage(t, c, "").Next)
 	s.inject(t, c, "create", id, nil)
-	pull(1, "UPSERT", "APPLIED")
+	_, created := pull(0, "UPSERT", "APPLIED")
 	initial = m.state(c.Epoch, id)
-	s.inject(t, c, "late", id, object{"lateness": "PT2S"})
+	delay := v3Delay(t, c)
+	if delay > 0 {
+		s.inject(t, c, "late", id, object{"lateness": iso(delay)})
+	}
 	s.inject(t, c, "delete", id, nil)
-	pull(3, "DELETE", "RETIRED") // R7
+	_, deleted := pull(0, "DELETE", "RETIRED") // R7
+	v3Require(t, deleted.Revision > created.Revision, "tombstone did not advance the revision")
 	retired := m.state(c.Epoch, id)
-	s.advance(t, "PT3S")
-	pull(2, "UPSERT", "SUPERSEDED") // R5, after the tombstone
-	v3Require(t, m.state(c.Epoch, id) == retired && retired.binding == initial.binding && retired.hash == "", "late update resurrected the object")
+	if delay > 0 {
+		s.advance(t, iso(delay))
+		_, late := pull(0, "UPSERT", "SUPERSEDED") // R5, after the tombstone
+		v3Require(t, late.Revision > created.Revision && late.Revision < deleted.Revision && m.state(c.Epoch, id) == retired,
+			"late update has the wrong revision or resurrected the object")
+	}
+	v3Require(t, retired.binding == initial.binding && retired.hash == "", "tombstone lost binding or retained content")
 	s.inject(t, c, "tombstone", id, nil)
-	pull(4, "DELETE", "REVISION_ADVANCED") // R13
-	s.inject(t, c, "duplicate", id, object{"revision": int64(4)})
-	pull(4, "DELETE", "DUPLICATE")
-	v3Require(t, len(m.effects) == 3 && m.state(c.Epoch, id).revision == 4 && m.state(c.Epoch, id).retiredBy == "EVENT",
+	_, tombstone := pull(0, "DELETE", "REVISION_ADVANCED") // R13
+	s.inject(t, c, "duplicate", id, object{"revision": tombstone.Revision})
+	pull(tombstone.Revision, "DELETE", "DUPLICATE")
+	v3Require(t, len(m.effects) == 3 && m.state(c.Epoch, id).revision == tombstone.Revision && m.state(c.Epoch, id).retiredBy == "EVENT",
 		"R13 neither advances twice nor retires twice")
-	s.inject(t, c, "create", id, object{"revision": int64(math.MaxInt64)})
-	pull(math.MaxInt64, "UPSERT", "REACTIVATED") // R8 at the G1 maximum
-	v3Require(t, len(m.effects) == 4 && m.state(c.Epoch, id).binding == retired.binding && m.state(c.Epoch, id).retiredBy == "",
+	create = nil
+	if s.exactRevisions {
+		create = object{"revision": wantReactivation}
+	}
+	s.inject(t, c, "create", id, create)
+	_, reactivated := pull(wantReactivation, "UPSERT", "REACTIVATED") // R8
+	v3Require(t, reactivated.Revision > tombstone.Revision && len(m.effects) == 4 &&
+		m.state(c.Epoch, id).binding == retired.binding && m.state(c.Epoch, id).retiredBy == "",
 		"reactivation did not preserve the binding")
 }
 
@@ -284,14 +312,15 @@ func (s v3Suite) snapshotRules(t *testing.T, c v3Collection) {
 	pages := s.completeSnapshot(t, c, first)
 	m := newV3Oracle()
 	m.snapshot(t, pages, 1, map[string]string{a: "APPLIED", b: "APPLIED"}) // R1, PRESENCE
+	initial := m.state(c.Epoch, a)
 	if slices.Contains(c.DeltaModes, "CURSOR") {
 		p := s.cursorPage(t, c, pages[len(pages)-1].Resume.Cursor)
-		onlyV3Item(t, p, after, 1, "UPSERT")
+		onlyV3Item(t, p, after, 0, "UPSERT")
 		v3Require(t, !p.HasMore, "snapshot resume covered arrivals on the wrong side of its cut")
 	}
 	next := s.completeSnapshot(t, c, s.snapshotPage(t, c, ""))
 	m.snapshot(t, next, 2, map[string]string{a: "SEEN", b: "SEEN", after: "APPLIED"}) // R9
-	v3Require(t, m.state(c.Epoch, a).revision == 1 && m.state(c.Epoch, a).seen == 2 && len(m.effects) == 3,
+	v3Require(t, m.state(c.Epoch, a).revision == initial.revision && m.state(c.Epoch, a).seen == 2 && len(m.effects) == 3,
 		"SEEN created a revision or an effect")
 }
 
@@ -338,22 +367,27 @@ func (s v3Suite) absenceRules(t *testing.T, c v3Collection) {
 
 func (s v3Suite) absenceEvents(t *testing.T, c v3Collection) {
 	const id = "v3-absence-events"
+	delay := v3Delay(t, c)
+	if delay == 0 {
+		t.Skip("source declares zero maxLateness")
+	}
 	s.inject(t, c, "create", id, nil)
 	m := newV3Oracle()
 	m.snapshot(t, s.completeSnapshot(t, c, s.snapshotPage(t, c, "")), 1, map[string]string{id: "APPLIED"})
-	s.inject(t, c, "late", id, object{"lateness": "PT2S"})
+	s.inject(t, c, "late", id, object{"lateness": iso(delay)})
 	s.inject(t, c, "delete", id, nil)
 	cut := s.completeSnapshot(t, c, s.snapshotPage(t, c, ""))
 	m.snapshot(t, cut, 2, map[string]string{id: "RETIRED"})
 	retired := m.state(c.Epoch, id)
-	s.advance(t, "PT3S")
+	s.advance(t, iso(delay))
 
 	last := cut[len(cut)-1]
-	pull := func(rev int64, outcome string) v3Item {
+	pull := func(afterRevision int64, outcome string) v3Item {
 		t.Helper()
 		if last.Resume.Cursor != "" {
 			p := s.cursorPage(t, c, last.Resume.Cursor)
-			it := onlyV3Item(t, p, id, rev, "UPSERT")
+			it := onlyV3Item(t, p, id, 0, "UPSERT")
+			v3Require(t, it.Revision > afterRevision, "delta revision did not advance")
 			m.observe(t, p, it, "EVENT", 0, outcome)
 			last.Resume.Cursor = v3Token(t, p.Next)
 			return it
@@ -364,7 +398,7 @@ func (s v3Suite) absenceEvents(t *testing.T, c v3Collection) {
 			p := s.page(t, c, "WATERMARK", q)
 			for _, it := range p.Items {
 				v3Require(t, it.Op != "DELETE", "snapshot-only delete leaked into the delta")
-				if it.ID == id && it.Revision == rev {
+				if it.ID == id && it.Revision > afterRevision {
 					m.observe(t, p, it, "EVENT", 0, outcome)
 					return it
 				}
@@ -374,14 +408,14 @@ func (s v3Suite) absenceEvents(t *testing.T, c v3Collection) {
 			}
 			q = v3Query("WATERMARK", "cursor", v3Token(t, p.Next))
 		}
-		t.Fatalf("resume did not cover %s r%d", id, rev)
+		t.Fatalf("resume did not cover %s after revision %d", id, afterRevision)
 		return v3Item{}
 	}
-	old := pull(2, "SUPERSEDED")
+	old := pull(retired.revision, "SUPERSEDED")
 	oldAt, _ := time.Parse(time.RFC3339Nano, old.ChangedAt)
 	v3Require(t, !oldAt.After(retired.absenceAt) && m.state(c.Epoch, id) == retired, "a pre-cut update resurrected the object")
 	s.inject(t, c, "create", id, nil)
-	fresh := pull(4, "REACTIVATED")
+	fresh := pull(old.Revision, "REACTIVATED")
 	freshAt, _ := time.Parse(time.RFC3339Nano, fresh.ChangedAt)
 	v3Require(t, freshAt.After(retired.absenceAt) && m.state(c.Epoch, id).binding == retired.binding,
 		"post-cut update failed to reactivate the historical binding")
@@ -390,23 +424,30 @@ func (s v3Suite) absenceEvents(t *testing.T, c v3Collection) {
 func (s v3Suite) bootstrapTombstone(t *testing.T, c v3Collection) {
 	const id = "v3-bootstrap-tombstone"
 	s.inject(t, c, "create", id, nil)
-	s.inject(t, c, "late", id, object{"lateness": "PT2S"})
+	delay := v3Delay(t, c)
+	if delay > 0 {
+		s.inject(t, c, "late", id, object{"lateness": iso(delay)})
+	}
 	s.inject(t, c, "delete", id, nil)
 	v3Require(t, c.Deletions == "EXPLICIT", "invalid bootstrap fixture")
 	p := s.snapshotPage(t, c, "")
-	deleted := onlyV3Item(t, p, id, 3, "DELETE")
+	deleted := onlyV3Item(t, p, id, 0, "DELETE")
 	m := newV3Oracle()
 	m.snapshot(t, []v3Page{p}, 1, map[string]string{id: "RETIRED"}) // R14, SNAPSHOT_DELETE
 	tombstone := m.state(c.Epoch, id)
 	v3Require(t, tombstone.binding == 0 && tombstone.retiredBy == "SNAPSHOT_DELETE", "first tombstone allocated a binding")
-	s.advance(t, "PT3S")
-	late := s.cursorPage(t, c, p.Resume.Cursor)
-	it := onlyV3Item(t, late, id, 2, "UPSERT")
-	m.observe(t, late, it, "EVENT", 0, "SUPERSEDED") // I5 at bootstrap
-	v3Require(t, m.state(c.Epoch, id) == tombstone, "bootstrap lost its tombstone")
-	s.inject(t, c, "duplicate", id, object{"revision": int64(3)})
-	repeat := s.cursorPage(t, c, v3Token(t, late.Next))
-	it = onlyV3Item(t, repeat, id, 3, "DELETE")
+	cursor := p.Resume.Cursor
+	if delay > 0 {
+		s.advance(t, iso(delay))
+		late := s.cursorPage(t, c, cursor)
+		it := onlyV3Item(t, late, id, 0, "UPSERT")
+		m.observe(t, late, it, "EVENT", 0, "SUPERSEDED") // I5 at bootstrap
+		v3Require(t, m.state(c.Epoch, id) == tombstone, "bootstrap lost its tombstone")
+		cursor = v3Token(t, late.Next)
+	}
+	s.inject(t, c, "duplicate", id, object{"revision": deleted.Revision})
+	repeat := s.cursorPage(t, c, cursor)
+	it := onlyV3Item(t, repeat, id, deleted.Revision, "DELETE")
 	m.observe(t, repeat, it, "EVENT", 0, "DUPLICATE") // R13, equal revision in a different observation kind
 	v3Require(t, it.hash() == deleted.hash() && len(m.effects) == 1 && m.state(c.Epoch, id) == tombstone,
 		"equal tombstone produced a second retirement")
@@ -418,11 +459,14 @@ func (s v3Suite) deltaTombstone(t *testing.T, c v3Collection) {
 	s.inject(t, c, "tombstone", id, nil)
 	p := s.cursorPage(t, c, cursor)
 	m := newV3Oracle()
-	m.observe(t, p, onlyV3Item(t, p, id, 1, "DELETE"), "EVENT", 0, "RETIRED") // R14, EVENT
+	deleted := onlyV3Item(t, p, id, 0, "DELETE")
+	m.observe(t, p, deleted, "EVENT", 0, "RETIRED") // R14, EVENT
 	v3Require(t, m.state(c.Epoch, id).binding == 0, "first EVENT tombstone allocated a binding")
 	s.inject(t, c, "create", id, nil)
 	p = s.cursorPage(t, c, v3Token(t, p.Next))
-	m.observe(t, p, onlyV3Item(t, p, id, 2, "UPSERT"), "EVENT", 0, "APPLIED")
+	created := onlyV3Item(t, p, id, 0, "UPSERT")
+	v3Require(t, created.Revision > deleted.Revision, "first live revision did not advance past the tombstone")
+	m.observe(t, p, created, "EVENT", 0, "APPLIED")
 	v3Require(t, m.state(c.Epoch, id).binding != 0 && len(m.effects) == 2, "first live revision did not resolve the binding")
 }
 
@@ -449,27 +493,28 @@ func (s v3Suite) rowProvenance(t *testing.T, c v3Collection) {
 		}
 		return it
 	}
-	original := pull(1, originalURL, "APPLIED", true)
+	original := pull(0, originalURL, "APPLIED", true)
 	before := m.state(c.Epoch, id)
 	s.inject(t, c, "duplicate", id, nil)
-	pull(1, originalURL, "DUPLICATE", true)
+	pull(original.Revision, originalURL, "DUPLICATE", true)
 	v3Require(t, m.state(c.Epoch, id) == before && len(m.effects) == 1, "provenance replay changed the state")
 	s.inject(t, c, "update", id, object{"properties": map[string]string{"SOURCE_URL": correctedURL}})
-	corrected := pull(2, correctedURL, "APPLIED", true)
+	corrected := pull(0, correctedURL, "APPLIED", true)
+	v3Require(t, corrected.Revision > original.Revision, "URL correction did not advance the revision")
 	v3Require(t, bytesEqualV3Properties(original, corrected, "SOURCE_URL"), "URL-only correction changed other ROW properties")
 	current := m.state(c.Epoch, id)
 	v3Require(t, current.binding == before.binding && current.hash == corrected.hash() && m.effects[0].hash == original.hash(),
 		"URL correction lost binding or prior evidence")
 	s.inject(t, c, "duplicate", id, nil)
-	pull(2, correctedURL, "DUPLICATE", true)
-	s.inject(t, c, "conflict", id, object{"revision": int64(2), "properties": map[string]string{"SOURCE_URL": discordantURL}})
+	pull(corrected.Revision, correctedURL, "DUPLICATE", true)
+	s.inject(t, c, "conflict", id, object{"revision": corrected.Revision, "properties": map[string]string{"SOURCE_URL": discordantURL}})
 	otherURL := makeURL("/other-discordant")
-	s.inject(t, c, "conflict", id, object{"revision": int64(2), "properties": map[string]string{"SOURCE_URL": otherURL}})
-	discordant := pull(2, discordantURL, "CONFLICT", false)
+	s.inject(t, c, "conflict", id, object{"revision": corrected.Revision, "properties": map[string]string{"SOURCE_URL": otherURL}})
+	discordant := pull(corrected.Revision, discordantURL, "CONFLICT", false)
 	firstConflict := s.cursorPage(t, c, cursor)
 	v3Require(t, firstConflict.HasMore, "first conflict hid the second arrival")
 	secondConflict := s.cursorPage(t, c, v3Token(t, firstConflict.Next))
-	other := onlyV3Item(t, secondConflict, id, 2, "UPSERT")
+	other := onlyV3Item(t, secondConflict, id, corrected.Revision, "UPSERT")
 	m.observe(t, secondConflict, other, "EVENT", 0, "CONFLICT")
 	v3Require(t, v3JSON[string](t, other.Properties["SOURCE_URL"]) == otherURL && other.hash() != discordant.hash() &&
 		m.occurrences[len(m.occurrences)-2].proof == m.occurrences[len(m.occurrences)-1].proof,
@@ -490,8 +535,9 @@ func (s v3Suite) failure(t *testing.T, c v3Collection, cursor, reason, newEpoch 
 	t.Helper()
 	status, body := s.request(t, http.MethodGet, v3Path(c.Collection, "items"), s.bearer, v3Query("CURSOR", "cursor", cursor), nil)
 	v3Require(t, status == http.StatusGone, "wanted HTTP 410 %s, got %d", reason, status)
-	failure := v3JSON[struct{ Code, Reason, Epoch, SchemaVersion string }](t, body)
-	v3Require(t, failure.Code == "SOURCE_CURSOR_EXPIRED" && failure.Reason == reason && failure.SchemaVersion != "",
+	failure := v3JSON[struct{ Code, SourceCode, Reason, Epoch, SchemaVersion string }](t, body)
+	expired := failure.Code == "SOURCE_CURSOR_EXPIRED" || (failure.Code == "CURSOR_EXPIRED" && failure.SourceCode == "SOURCE_CURSOR_EXPIRED")
+	v3Require(t, expired && failure.Reason == reason && failure.SchemaVersion != "",
 		"wanted SOURCE_CURSOR_EXPIRED/%s, got %s/%s", reason, failure.Code, failure.Reason)
 	if newEpoch != "" {
 		v3Require(t, failure.Epoch == newEpoch, "epoch error did not report the new epoch")
@@ -503,7 +549,7 @@ func (s v3Suite) retentionAndEpoch(t *testing.T, c v3Collection) {
 	start := v3Token(t, s.cursorPage(t, c, "").Next)
 	s.inject(t, c, "create", id, nil)
 	initial := s.cursorPage(t, c, start)
-	original := onlyV3Item(t, initial, id, 1, "UPSERT")
+	original := onlyV3Item(t, initial, id, 0, "UPSERT")
 	m := newV3Oracle()
 	m.observe(t, initial, original, "EVENT", 0, "APPLIED")
 	s.inject(t, c, "update", id, nil)
@@ -520,9 +566,13 @@ func (s v3Suite) retentionAndEpoch(t *testing.T, c v3Collection) {
 	s.failure(t, c, readable, "EPOCH_CHANGED", next.Epoch)
 	s.inject(t, next, "create", id, nil)
 	after := s.cursorPage(t, next, "")
-	m.observe(t, after, onlyV3Item(t, after, id, 1, "UPSERT"), "EVENT", 0, "APPLIED")
-	oldKey := v3Key{epoch: c.Epoch, kind: "EVENT", id: id, revision: 1}
-	newKey := v3Key{epoch: next.Epoch, kind: "EVENT", id: id, revision: 1}
+	recreated := onlyV3Item(t, after, id, 0, "UPSERT")
+	if s.exactRevisions {
+		v3Require(t, recreated.Revision == original.Revision, "mock reset did not reuse the original revision")
+	}
+	m.observe(t, after, recreated, "EVENT", 0, "APPLIED")
+	oldKey := v3Key{epoch: c.Epoch, kind: "EVENT", id: id, revision: original.Revision}
+	newKey := v3Key{epoch: next.Epoch, kind: "EVENT", id: id, revision: recreated.Revision}
 	v3Require(t, oldKey != newKey && oldKey.handoff(c.Collection, "bundle") != newKey.handoff(c.Collection, "bundle") &&
 		len(m.effects) == 2 && m.state(c.Epoch, id).binding != m.state(next.Epoch, id).binding, "new epoch shared the old observation")
 }
@@ -531,24 +581,31 @@ func (s v3Suite) watermarkRules(t *testing.T, c v3Collection) {
 	const id = "v3-watermark"
 	s.inject(t, c, "create", id, nil)
 	initial := s.watermarkPage(t, c, "")
-	original := onlyV3Item(t, initial, id, 1, "UPSERT")
-	s.inject(t, c, "late", id, object{"lateness": "PT2S"})
+	original := onlyV3Item(t, initial, id, 0, "UPSERT")
+	delay := v3Delay(t, c)
+	if delay > 0 {
+		s.inject(t, c, "late", id, object{"lateness": iso(delay)})
+	}
 	s.inject(t, c, "duplicate", id, nil)
 	q := v3Query("WATERMARK", "cursor", "")
 	q.Set("changedSince", original.ChangedAt)
 	first := s.page(t, c, "WATERMARK", q)
-	onlyV3Item(t, first, id, 1, "UPSERT") // Inclusive first bound.
+	onlyV3Item(t, first, id, original.Revision, "UPSERT") // Inclusive first bound.
 	v3Require(t, first.HasMore, "duplicate did not receive a separate arrival")
 	token := v3Token(t, first.Next)
 	second := s.watermarkPage(t, c, token)
-	replayed := onlyV3Item(t, second, id, 1, "UPSERT")
+	replayed := onlyV3Item(t, second, id, original.Revision, "UPSERT")
 	v3Require(t, replayed.hash() == original.hash() && !second.HasMore, "duplicate changed the item or exposed a premature late event")
-	s.advance(t, "PT3S")
+	if delay > 0 {
+		s.advance(t, iso(delay))
+	} else {
+		s.inject(t, c, "update", id, nil)
+	}
 	sameV3Replay(t, second, s.watermarkPage(t, c, token))
 	q.Set("afterId", id)
 	last := s.page(t, c, "WATERMARK", q)
-	late := onlyV3Item(t, last, id, 2, "UPSERT")
+	late := onlyV3Item(t, last, id, 0, "UPSERT")
 	changedAt, _ := time.Parse(time.RFC3339Nano, late.ChangedAt)
 	originalAt, _ := time.Parse(time.RFC3339Nano, original.ChangedAt)
-	v3Require(t, changedAt.After(originalAt) && !last.HasMore, "revision and changedAt do not increase together")
+	v3Require(t, late.Revision > original.Revision && changedAt.After(originalAt) && !last.HasMore, "revision and changedAt do not increase together")
 }

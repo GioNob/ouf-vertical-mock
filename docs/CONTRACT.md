@@ -26,7 +26,7 @@ Nel repository e nell'immagine non ci sono dati reali, indirizzi, domini o accou
 - **Quale versione:**
   - per le risorse di una collezione, la versione **corrente** della collezione al momento della risposta;
   - per il catalogo e per i comandi globali, il **digest del catalogo**: SHA-256 del JSON canonico dell'elenco `[[collection, schemaVersion], …]` ordinato per `collection`.
-- **Errori.** `{"code","message","collection"?,"schemaVersion","epoch"}`. `message` è un testo fisso in inglese, senza dati. Per `410 SOURCE_CURSOR_EXPIRED` la risposta aggiunge `reason` (§4.3).
+- **Errori.** `{"code","message","collection"?,"schemaVersion","epoch"}`. `message` è un testo fisso in inglese, senza dati. Per `410 CURSOR_EXPIRED` la risposta aggiunge `reason` e `sourceCode: "SOURCE_CURSOR_EXPIRED"` (§4.3).
 - **JSON canonico:** RFC 8785 (JCS). Vale per tutte le impronte di questo contratto. Il vettore di controllo del task-04 resta valido (§4.2).
 
 ## 4. Risorse di lettura
@@ -117,7 +117,7 @@ Parametri incoerenti con la modalità danno `400 INVALID_POSITION`.
 |---|---|---|
 | 400 | `INVALID_LIMIT`, `INVALID_MODE`, `MODE_NOT_OFFERED`, `INVALID_POSITION` | Parametri non validi o token alterato |
 | 404 | `UNKNOWN_COLLECTION` | Collezione assente. `schemaVersion` è il digest del catalogo |
-| 410 | `SOURCE_CURSOR_EXPIRED` | Il corpo riporta sempre `reason`. `EPOCH_CHANGED` indica una posizione firmata di un’epoca precedente e include l’`epoch` corrente. `RETENTION` indica compattazione, anche per `changedSince` anteriore a `retainedFrom` |
+| 410 | `CURSOR_EXPIRED` | Il corpo riporta `sourceCode: "SOURCE_CURSOR_EXPIRED"` e `reason`. `EPOCH_CHANGED` indica una posizione firmata di un’epoca precedente e include l’`epoch` corrente. `RETENTION` indica compattazione, anche per `changedSince` anteriore a `retainedFrom` |
 | 429 | `RATE_LIMITED` | Limite di letture o guasto simulato; c'è sempre `Retry-After` in secondi interi |
 | 503 | `SOURCE_UNAVAILABLE` | Guasto simulato; `Retry-After` se noto |
 
@@ -193,6 +193,8 @@ I comandi sono atomici. Un lotto che non si può eseguire per intero fallisce co
 
   Anche una cancellazione può precedere un aggiornamento in ritardo: il caso «tombstone prima dell'aggiornamento tardivo».
 
+`revision`, `properties`, `tombstone`, `conflict`, `hide` e `show` richiedono `OUF_MOCK_V3_FIXTURES=enabled` nel mock.
+
 - `revision` è un intero JSON esatto da 1 a 9223372036854775807. Richiede un singolo `id` e `count=1`. Per un nuovo evento deve superare l’ultima revisione assegnata, comprese quelle in attesa. Per `duplicate` e `conflict` seleziona un arrivo conservato entro `maxLateness`. Senza `revision`, i due comandi scelgono la revisione corrente visibile.
 - `tombstone` pubblica un `DELETE` per un `id` assente o già cancellato, nelle collezioni `EXPLICIT`. `delete` continua ad agire su un oggetto vivo.
 - `conflict` pubblica una copia discordante con gli stessi `id`, `revision` e `changedAt`. Con `properties` modifica la provenienza di un `UPSERT`. Nelle collezioni `EXPLICIT`, senza `properties` inverte l’operazione. La copia entra nel delta e nel registro atteso. Lo stato della fonte conserva la versione originale.
@@ -224,20 +226,20 @@ I comandi sono atomici. Un lotto che non si può eseguire per intero fallisce co
 - oggetti vivi: `id`, `revision`, `changedAt`, `properties`, `contentSha256`;
 - oggetti cancellati ancora conservati: `id`, ultima `revision`, `deletedAt`.
 
-Il limite inferiore incluso è `floor` di `/admin/status`. Un taglio precedente dà `410 SOURCE_CURSOR_EXPIRED` con `reason: "RETENTION"`. Un valore negativo, non intero o oltre la testa dà `400 INVALID_POSITION`. Per verificare I3, usare su tutte le pagine lo stesso `asOf`, pari all’ultima sequenza coperta dalla posizione confermata, e la stessa resa `renderAs`.
+Il limite inferiore incluso è `floor` di `/admin/status`. Un taglio precedente dà `410 CURSOR_EXPIRED` con `reason: "RETENTION"`. Un valore negativo, non intero o oltre la testa dà `400 INVALID_POSITION`. Per verificare I3, usare su tutte le pagine lo stesso `asOf`, pari all’ultima sequenza coperta dalla posizione confermata, e la stessa resa `renderAs`.
 
 ### 6.3 Driver per le prove V3
 
 Il probe invoca una volta per operazione l’eseguibile indicato in `OUF_CONFORMANCE_DRIVER` e gli passa un oggetto JSON su stdin. Il codice di uscita 0 indica che l’operazione è pronta per essere osservata. Per `prepare`, il codice 77 indica che il driver non fornisce quello scenario. Il risultato di test mostra il caso come saltato. Le opzioni `revision` vanno lette come interi esatti a 64 bit.
 
 ```json
-{"operation":"inject","arguments":{"collection":"collezione-test","kind":"create","id":"v3-events","revision":9007199254740992}}
+{"operation":"inject","arguments":{"collection":"collezione-test","kind":"create","id":"v3-events"}}
 ```
 
 | Operazione | Azione attesa dal driver |
 |---|---|
 | `prepare` | `collection` e `scenario` identificano la prova. Predisporre una collezione di laboratorio vuota, senza arrivi automatici, con la stessa capacità annunciata dal catalogo. |
-| `inject` | Predisporre l’arrivo con la semantica e gli argomenti del §6.1. Le revisioni automatiche della fixture partono da 1. Una prova negativa usa un arrivo `conflict` intenzionale. |
+| `inject` | Predisporre l’arrivo con la semantica e gli argomenti del §6.1. La fonte assegna le nuove revisioni e il probe le legge dalle pagine. Le richieste `late` rispettano `maxLateness`. Una prova negativa usa un arrivo `conflict` intenzionale. |
 | `schema` | Aggiungere un campo e restaurare la versione indicata con `revert`. Nella prova di interruzione dello snapshot, rendere visibile il cambio di schema sulla pagina di continuazione. |
 | `provenance` | Preparare una collezione con `SOURCE_URL` e `CONSULTED_ON`, mantenendo stabili gli altri valori tra gli update della prova. |
 | `clock` | Avanzare l’orologio della fixture di `advance` (durata ISO 8601), pubblicando gli arrivi dovuti e applicando la retention. |
@@ -266,6 +268,7 @@ Il driver può usare API di laboratorio o altri meccanismi del fornitore. I coma
 | `OUF_MOCK_MAX_LATENESS` | `PT10M` | Ritardo massimo ammesso; minore della retention |
 | `OUF_MOCK_READ_MIN_INTERVAL` | `PT0S` | Intervallo minimo fra letture di una collezione; sotto la soglia risponde `429` |
 | `OUF_MOCK_CLOCK_CONTROL` | `disabled` | `enabled` abilita `/admin/clock`, solo in prova |
+| `OUF_MOCK_V3_FIXTURES` | `disabled` | `enabled` abilita le fixture V3 con un journal v2 in una directory dati di laboratorio separata |
 
 Le durate sono ISO 8601. Un valore non valido impedisce l'avvio.
 
@@ -291,4 +294,4 @@ Le durate sono ISO 8601. Un valore non valido impedisce l'avvio.
 
 ## 11. Versioni
 - Il contratto si chiama `ouf.vertical-mock.v1`. Le aggiunte compatibili restano v1.
-- Il journal ha formato `ouf.vertical-mock-journal.v1`. Una versione successiva del mock legge i journal v1, oppure rifiuta l'avvio con un errore esplicito (analogo della D-080).
+- Il formato predefinito `ouf.vertical-mock-journal.v1` è condiviso con il predecessore. Le fixture V3 usano `ouf.vertical-mock-journal.v2`. All’avvio il mock verifica che il formato del journal corrisponda alla configurazione.

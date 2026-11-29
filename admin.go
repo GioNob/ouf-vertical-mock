@@ -156,6 +156,10 @@ func (s *store) admin(r *http.Request, raw []byte, name string) (any, *problem) 
 		if len(e.Properties) != 0 && !slices.Contains([]string{"create", "update", "late", "conflict"}, e.Kind) {
 			return nil, invalid
 		}
+		if !s.cfg.V3Fixtures && (e.Revision != nil || len(e.Properties) != 0 ||
+			slices.Contains([]string{"tombstone", "conflict", "hide", "show"}, e.Kind)) {
+			return nil, invalid
+		}
 		c := s.Collections[name]
 		properties, ok := provenanceOverrides(c.Versions[c.Active], e.Properties)
 		if !ok {
@@ -168,7 +172,7 @@ func (s *store) admin(r *http.Request, raw []byte, name string) (any, *problem) 
 				e.Lateness = iso(limit)
 			}
 			d, err := duration(e.Lateness)
-			if err != nil || d < time.Second || d > limit {
+			if err != nil || d <= 0 || d > limit || (!s.cfg.V3Fixtures && d < time.Second) {
 				return nil, invalid
 			}
 		} else if e.Lateness != "" {

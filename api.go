@@ -107,9 +107,9 @@ func (s *store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		msg := object{"code": prob.code, "message": http.StatusText(status), "schemaVersion": version, "epoch": s.Epoch}
 		switch prob {
 		case expired:
-			msg["reason"] = "RETENTION"
+			msg["reason"], msg["sourceCode"] = "RETENTION", "SOURCE_CURSOR_EXPIRED"
 		case oldEpoch:
-			msg["reason"] = "EPOCH_CHANGED"
+			msg["reason"], msg["sourceCode"] = "EPOCH_CHANGED", "SOURCE_CURSOR_EXPIRED"
 		}
 		if s.Collections[name] != nil {
 			msg["collection"] = name

@@ -17,7 +17,17 @@ import (
 	"time"
 )
 
-const journalFormat = "ouf.vertical-mock-journal.v1"
+const (
+	journalFormat        = "ouf.vertical-mock-journal.v1"
+	fixtureJournalFormat = "ouf.vertical-mock-journal.v2"
+)
+
+func (c config) journalFormat() string {
+	if c.V3Fixtures {
+		return fixtureJournalFormat
+	}
+	return journalFormat
+}
 
 // A pending record has no arrival sequence until its due time.
 type record struct {
@@ -122,7 +132,7 @@ func fresh(c config, d domain) (checkpoint, error) {
 	if _, err := rand.Read(key); err != nil {
 		return checkpoint{}, err
 	}
-	cp := checkpoint{Format: journalFormat, Epoch: hex.EncodeToString(key[:16]), Key: hex.EncodeToString(key[16:]),
+	cp := checkpoint{Format: c.journalFormat(), Epoch: hex.EncodeToString(key[:16]), Key: hex.EncodeToString(key[16:]),
 		Seed: c.Seed, Cycle: c.Cycle, Domain: d, DomainHash: d.fileHash, Collections: map[string]*collection{}, Windows: map[string]window{}, Outages: map[string]outage{}}
 	for _, def := range d.Collections {
 		sc := def.schema()
@@ -211,7 +221,10 @@ func (s *store) replay(f *os.File) error {
 		}
 		if tx.Checkpoint != nil {
 			cp := tx.Checkpoint
-			if cp.Format != journalFormat || len(cp.Key) != 64 || len(cp.Epoch) != 32 || cp.Cycle < time.Second || cp.Windows == nil || cp.Outages == nil || len(cp.Collections) == 0 {
+			if cp.Format != s.cfg.journalFormat() {
+				return fmt.Errorf("journal format %q does not match configured format %q", cp.Format, s.cfg.journalFormat())
+			}
+			if len(cp.Key) != 64 || len(cp.Epoch) != 32 || cp.Cycle < time.Second || cp.Windows == nil || cp.Outages == nil || len(cp.Collections) == 0 {
 				return fmt.Errorf("invalid journal header")
 			}
 			if len(cp.DomainHash) != 64 || cp.Domain.Format != domainFormat || len(cp.Domain.Collections) != len(cp.Collections) {

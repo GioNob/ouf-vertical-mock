@@ -110,7 +110,30 @@ Per gli eventi seguire `nextSince` finché `hasMore` è vero. `since` omesso par
 
 Il consumatore approva `schemaVersion` e `fieldsSha256` prima di elaborare **ogni pagina**. Conserva la posizione candidata finché tutti gli item hanno un esito durevole, poi conferma la posizione. Un cambio di schema blocca il checkpoint. Dopo un `revert` la lettura può riprendere dalla stessa posizione. Le revisioni si confrontano all’interno della stessa epoca. Una revisione superata resta in lineage, un duplicato conserva l'effetto già applicato e un tombstone mantiene la revisione dell'oggetto ritirato.
 
-Ogni pagina di snapshot riporta `epoch`, `snapshotId` e `snapshotAt`. Con cancellazioni esplicite lo snapshot comprende anche i `DELETE` conservati. L’ultima pagina riporta lo stesso `snapshotAt` in `resume`. `resume.cursor` comprende esattamente gli arrivi successivi. `resume.watermark.changedSince` arretra di `maxLateness` e richiede deduplica. Il `410` distingue `RETENTION` (posizione persa) da `EPOCH_CHANGED` (nuova storia, con l’epoca corrente nel corpo). Per un `429` o un `503` il consumatore mantiene la posizione e rispetta `Retry-After`. Le regole normative sono in `ouf.delta-position.v1`, sezioni 3–8. [Contratto HTTP](docs/CONTRACT.md) · [Consumatore di riferimento](consumer_test.go)
+Ogni pagina di snapshot riporta `epoch`, `snapshotId` e `snapshotAt`. Con cancellazioni esplicite lo snapshot comprende anche i `DELETE` conservati. L’ultima pagina riporta lo stesso `snapshotAt` in `resume`. `resume.cursor` comprende esattamente gli arrivi successivi. `resume.watermark.changedSince` arretra di `maxLateness` e richiede deduplica. Il `410 SOURCE_CURSOR_EXPIRED` distingue `RETENTION` (posizione persa) da `EPOCH_CHANGED` (nuova storia, con l’epoca corrente nel corpo). Per un `429` o un `503` il consumatore mantiene la posizione e rispetta `Retry-After`. [Contratto HTTP](docs/CONTRACT.md)
+
+## Prove V3 e kit per fornitori
+
+```sh
+go test -count=1 -v -run '^TestV3' .
+```
+
+`TestV3Mock` avvia un mock isolato con un journal temporaneo. Le prove leggono il catalogo, gli schemi e le pagine via HTTP. Gli esiti R1–R14 sono verificati da un modello di prova delle transizioni del consumatore. La suite controlla gli stimoli che un verticale deve fornire a Ingestion e UDP e le precondizioni da cui dipendono gli esiti.
+
+Per un verticale esterno, impostare le variabili seguenti ed eseguire lo stesso probe.
+
+```sh
+go test -count=1 -v -run '^TestV3Endpoint$' .
+```
+
+| Variabile | Uso |
+|---|---|
+| `OUF_CONFORMANCE_URL` | URL base HTTP(S) della fonte, compreso l’eventuale prefisso di percorso |
+| `OUF_CONFORMANCE_TOKEN_FILE` | File del bearer di lettura, se richiesto |
+| `OUF_CONFORMANCE_COLLECTION` | Collezione da verificare, se si vuole restringere la selezione del catalogo |
+| `OUF_CONFORMANCE_DRIVER` | Percorso dell’eseguibile che predispone i dati di prova nell’istanza isolata |
+
+Con il solo URL si esegue `PublicEnvelopes`. Con il driver si eseguono anche gli scenari compatibili con le modalità di lettura e di cancellazione dichiarate. `go test -v` mostra i casi saltati. Il driver è specifico del fornitore. Il probe legge sempre le API pubbliche di `ouf.vertical-source.v1`. [Protocollo del driver](docs/CONTRACT.md#63-driver-per-le-prove-v3)
 
 ## CI e consegna
 

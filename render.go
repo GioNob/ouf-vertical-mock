@@ -17,6 +17,16 @@ type item struct {
 	Properties map[string]any `json:"properties,omitempty"`
 }
 
+func itemHash(it item) string {
+	return digest(struct {
+		ID         string         `json:"id"`
+		Revision   string         `json:"revision"`
+		Op         string         `json:"op"`
+		ChangedAt  time.Time      `json:"changedAt"`
+		Properties map[string]any `json:"properties,omitempty"`
+	}{it.ID, strconv.FormatInt(it.Revision, 10), it.Op, it.ChangedAt, it.Properties})
+}
+
 func sample(seed int64, collection, id, origin string, rev int64, draw int) uint64 {
 	b := fmt.Appendf(nil, "%d:%q:%q:%q:%d:%d", seed, collection, id, origin, rev, draw)
 	sum := sha256.Sum256(b)
@@ -126,6 +136,9 @@ func render(seed int64, r record, s schema) item {
 	}
 	for _, f := range s.Fields {
 		value(f.Name)
+		if override, ok := r.Properties[f.Name]; ok && f.Type == override.Type {
+			it.Properties[f.Name] = override.Value
+		}
 	}
 	return it
 }

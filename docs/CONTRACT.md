@@ -1,6 +1,6 @@
 # Contratto HTTP `ouf.vertical-mock.v1`
 
-Implementa `ouf.vertical-source.v1` e le garanzie G1–G10 della revisione 2 di `ouf.delta-position.v1`. Le estensioni della busta sono compatibili con i consumatori della fonte v1.
+Implementa `ouf.vertical-source.v1` e le garanzie G1–G10 della revisione 4 di `ouf.delta-position.v1`. Le iniezioni di conflitto permettono di riprodurre intenzionalmente una violazione di G2.
 
 ## 1. Ruolo e perimetro
 Il mock è un servizio HTTP **generico**. Genera a cicli le istanze di un dominio dichiarato in un file (§5) e le espone come un verticale reale.
@@ -26,7 +26,7 @@ Nel repository e nell'immagine non ci sono dati reali, indirizzi, domini o accou
 - **Quale versione:**
   - per le risorse di una collezione, la versione **corrente** della collezione al momento della risposta;
   - per il catalogo e per i comandi globali, il **digest del catalogo**: SHA-256 del JSON canonico dell'elenco `[[collection, schemaVersion], …]` ordinato per `collection`.
-- **Errori:** `{"code","message","collection"?,"schemaVersion"}`. `message` è un testo fisso in inglese, senza dati. Per `410 CURSOR_EXPIRED` la risposta aggiunge `reason` e, al cambio di epoca, `epoch` (§4.3).
+- **Errori.** `{"code","message","collection"?,"schemaVersion","epoch"}`. `message` è un testo fisso in inglese, senza dati. Per `410 SOURCE_CURSOR_EXPIRED` la risposta aggiunge `reason` (§4.3).
 - **JSON canonico:** RFC 8785 (JCS). Vale per tutte le impronte di questo contratto. Il vettore di controllo del task-04 resta valido (§4.2).
 
 ## 4. Risorse di lettura
@@ -51,7 +51,7 @@ Nel repository e nell'immagine non ci sono dati reali, indirizzi, domini o accou
 
 ### 4.2 `GET /collections/{c}/schema`
 ```json
-{"collection": "edicole", "schemaVersion": "…", "fieldsSha256": "…",
+{"collection": "edicole", "epoch": "…", "schemaVersion": "…", "fieldsSha256": "…",
  "fields": [{"name": "cap", "type": "string", "nullable": false, "description": "Codice di avviamento postale"}],
  "key": ["id"],
  "geometry": {"field": "geometria", "type": "Point", "crs": "EPSG:4326"}}
@@ -117,7 +117,7 @@ Parametri incoerenti con la modalità danno `400 INVALID_POSITION`.
 |---|---|---|
 | 400 | `INVALID_LIMIT`, `INVALID_MODE`, `MODE_NOT_OFFERED`, `INVALID_POSITION` | Parametri non validi o token alterato |
 | 404 | `UNKNOWN_COLLECTION` | Collezione assente. `schemaVersion` è il digest del catalogo |
-| 410 | `CURSOR_EXPIRED` | Il corpo riporta sempre `reason`. `EPOCH_CHANGED` indica una posizione firmata di un’epoca precedente e include l’`epoch` corrente. `RETENTION` indica compattazione, anche per `changedSince` anteriore a `retainedFrom` |
+| 410 | `SOURCE_CURSOR_EXPIRED` | Il corpo riporta sempre `reason`. `EPOCH_CHANGED` indica una posizione firmata di un’epoca precedente e include l’`epoch` corrente. `RETENTION` indica compattazione, anche per `changedSince` anteriore a `retainedFrom` |
 | 429 | `RATE_LIMITED` | Limite di letture o guasto simulato; c'è sempre `Retry-After` in secondi interi |
 | 503 | `SOURCE_UNAVAILABLE` | Guasto simulato; `Retry-After` se noto |
 
@@ -176,7 +176,7 @@ I comandi sono atomici. Un lotto che non si può eseguire per intero fallisce co
 | Comando | Corpo | Effetto |
 |---|---|---|
 | `POST /admin/rate` | `{"collection"?, "count"?, "create"?, "update"?, "delete"?, "duplicate"?, "late"?, "maxLateness"?, "cycle"?}` | Modifica parziale della generazione di una collezione, o di tutte. `cycle` è globale, da `PT1S` in su |
-| `POST /admin/inject` | `{"collection", "kind", "id"?, "count"?, "lateness"?}` | `kind` vale:<br>• `create`, `update` o `delete`;<br>• `duplicate`: ripubblica un evento già visibile, con stessi `id`, `revision`, `changedAt` e contenuto;<br>• `late`: nuova revisione con `changedAt` = adesso, resa visibile dopo `lateness`, da `PT1S` a `maxLateness` |
+| `POST /admin/inject` | `{"collection", "kind", "id"?, "count"?, "lateness"?, "revision"?, "properties"?}` | `create`, `update`, `delete`, `duplicate`, `late`, `tombstone`, `conflict`, `hide` e `show`. Le opzioni sono descritte sotto. |
 | `POST /admin/schema` | `{"collection", "action", "name"?, "newName"?, "type"?, "nullable"?, "description"?, "generator"?, "version"?}` | `action` vale `add`, `remove`, `rename`, `type`, `nullable`, `describe` oppure `revert`, che richiede una `version` già vista nella collezione. Vale **subito**, per le risposte e per gli eventi nuovi. Restituisce `previousSchemaVersion`, `schemaVersion` e `fieldsSha256` |
 | `POST /admin/outage` | `{"collection"?, "kind": "UNAVAILABLE\|RATE_LIMITED", "duration", "retryAfter"?}` | Guasto simulato sulle sole risorse di lettura. `duration` uguale a `PT0S` chiude subito. La generazione continua |
 | `POST /admin/clock` | `{"advance": "PT6H"}` | Sposta in avanti l'orologio del mock, mai indietro. Serve a provare retention e ritardi senza attese. Disponibile solo con `OUF_MOCK_CLOCK_CONTROL=enabled`, altrimenti `404` |
@@ -184,7 +184,7 @@ I comandi sono atomici. Un lotto che non si può eseguire per intero fallisce co
 | `GET /admin/status` | — | `epoch` corrente, configurazione effettiva, generazione per collezione, eventi in attesa di visibilità, guasto, testa e limite della sequenza, `retainedFrom`, scarto dell'orologio, impronte del file di dominio e del journal |
 
 **Semantica del ritardo** (`late`, sia generato sia iniettato):
-- l'evento nasce con `changedAt` = adesso e con la revisione successiva dell'oggetto, e resta **in attesa**;
+- l'evento nasce con `changedAt` nell’orologio della fonte, successivo al `changedAt` della revisione precedente dello stesso oggetto, e resta **in attesa**;
 - diventa visibile, cioè riceve la sua sequenza di arrivo, quando scade il ritardo. La pubblicazione avviene al più tardi al primo fra:
   - il ciclo successivo;
   - la prima richiesta autenticata successiva;
@@ -192,6 +192,12 @@ I comandi sono atomici. Un lotto che non si può eseguire per intero fallisce co
 - intanto l'oggetto può ricevere altre revisioni, visibili subito. Il consumatore vede allora `r+1` prima di `r`: è il caso «fuori ordine».
 
   Anche una cancellazione può precedere un aggiornamento in ritardo: il caso «tombstone prima dell'aggiornamento tardivo».
+
+- `revision` è un intero JSON esatto da 1 a 9223372036854775807. Richiede un singolo `id` e `count=1`. Per un nuovo evento deve superare l’ultima revisione assegnata, comprese quelle in attesa. Per `duplicate` e `conflict` seleziona un arrivo conservato entro `maxLateness`. Senza `revision`, i due comandi scelgono la revisione corrente visibile.
+- `tombstone` pubblica un `DELETE` per un `id` assente o già cancellato, nelle collezioni `EXPLICIT`. `delete` continua ad agire su un oggetto vivo.
+- `conflict` pubblica una copia discordante con gli stessi `id`, `revision` e `changedAt`. Con `properties` modifica la provenienza di un `UPSERT`. Nelle collezioni `EXPLICIT`, senza `properties` inverte l’operazione. La copia entra nel delta e nel registro atteso. Lo stato della fonte conserva la versione originale.
+- `hide` e `show` nascondono e ripristinano nello snapshot un `UPSERT` con la stessa revisione. Richiedono un `id` e una collezione `SNAPSHOT_ABSENCE`. Il delta esclude questi comandi e il registro li indica come `SNAPSHOT_ONLY`.
+- `properties` accetta `SOURCE_URL` come testo HTTP(S) inerte e `CONSULTED_ON` come data civile. Ogni campo fornito deve esistere nello schema con il tipo corrispondente.
 
 ### 6.2 Registro atteso (V5)
 **`GET /admin/expected?since=<seq>&limit=<1..5000>&collection=<c>?&renderAs=<schemaVersion>?`** elenca, in ordine di arrivo, gli eventi **visibili** con sequenza maggiore di `since`:
@@ -210,7 +216,7 @@ I comandi sono atomici. Un lotto che non si può eseguire per intero fallisce co
   - senza `renderAs` vale lo schema in vigore all'emissione;
   - una versione sconosciuta dà `400 UNKNOWN_SCHEMA_VERSION`.
 - Ogni riga riporta l’`epoch` dell’arrivo, anche nelle risposte dei comandi. `contentSha256` coincide con `itemSha256` di `ouf.delta-position.v1` §2.
-- **`contentSha256`** è lo SHA-256 del JSON canonico dell'oggetto `item` così come è reso. Il consumatore ricalcola la stessa impronta sugli item ricevuti, con i valori ricevuti e senza riformattarli. Così confronta il registro con lineage, handoff e ACK (`ouf.delta-position.v1` §10).
+- **`contentSha256`** è lo SHA-256 del JSON canonico dell'oggetto `item`. Prima della serializzazione RFC 8785, `revision` diventa una stringa con la sua rappresentazione decimale esatta, come `"9007199254740993"`. Sul filo resta un intero JSON. Gli altri campi mantengono i valori ricevuti.
 - Gli eventi in attesa non compaiono nel registro e si contano in `/admin/status`.
 
 **`GET /admin/expected/state?collection=<c>&asOf=<sequence>&renderAs=?&after=<id>?&limit=?`** restituisce lo stato subito dopo l’arrivo con sequenza globale `asOf`, incluso. Senza `asOf` usa la testa osservata durante la richiesta. La busta riporta il taglio effettivo `asOf`, `epoch`, `schemaVersion` corrente e `renderedSchemaVersion`. Gli item sono ordinati per `id`.
@@ -218,7 +224,26 @@ I comandi sono atomici. Un lotto che non si può eseguire per intero fallisce co
 - oggetti vivi: `id`, `revision`, `changedAt`, `properties`, `contentSha256`;
 - oggetti cancellati ancora conservati: `id`, ultima `revision`, `deletedAt`.
 
-Il limite inferiore incluso è `floor` di `/admin/status`. Un taglio precedente dà `410 CURSOR_EXPIRED` con `reason: "RETENTION"`. Un valore negativo, non intero o oltre la testa dà `400 INVALID_POSITION`. Per verificare I3, usare su tutte le pagine lo stesso `asOf`, pari all’ultima sequenza coperta dalla posizione confermata, e la stessa resa `renderAs`.
+Il limite inferiore incluso è `floor` di `/admin/status`. Un taglio precedente dà `410 SOURCE_CURSOR_EXPIRED` con `reason: "RETENTION"`. Un valore negativo, non intero o oltre la testa dà `400 INVALID_POSITION`. Per verificare I3, usare su tutte le pagine lo stesso `asOf`, pari all’ultima sequenza coperta dalla posizione confermata, e la stessa resa `renderAs`.
+
+### 6.3 Driver per le prove V3
+
+Il probe invoca una volta per operazione l’eseguibile indicato in `OUF_CONFORMANCE_DRIVER` e gli passa un oggetto JSON su stdin. Il codice di uscita 0 indica che l’operazione è pronta per essere osservata. Per `prepare`, il codice 77 indica che il driver non fornisce quello scenario. Il risultato di test mostra il caso come saltato. Le opzioni `revision` vanno lette come interi esatti a 64 bit.
+
+```json
+{"operation":"inject","arguments":{"collection":"collezione-test","kind":"create","id":"v3-events","revision":9007199254740992}}
+```
+
+| Operazione | Azione attesa dal driver |
+|---|---|
+| `prepare` | `collection` e `scenario` identificano la prova. Predisporre una collezione di laboratorio vuota, senza arrivi automatici, con la stessa capacità annunciata dal catalogo. |
+| `inject` | Predisporre l’arrivo con la semantica e gli argomenti del §6.1. Le revisioni automatiche della fixture partono da 1. Una prova negativa usa un arrivo `conflict` intenzionale. |
+| `schema` | Aggiungere un campo e restaurare la versione indicata con `revert`. Nella prova di interruzione dello snapshot, rendere visibile il cambio di schema sulla pagina di continuazione. |
+| `provenance` | Preparare una collezione con `SOURCE_URL` e `CONSULTED_ON`, mantenendo stabili gli altri valori tra gli update della prova. |
+| `clock` | Avanzare l’orologio della fixture di `advance` (durata ISO 8601), pubblicando gli arrivi dovuti e applicando la retention. |
+| `reset` | Avviare una nuova storia per la collezione, cambiando epoca e rendendo identificabili le vecchie posizioni come scadute per cambio d’epoca. |
+
+Il driver può usare API di laboratorio o altri meccanismi del fornitore. I comandi `/admin/*` sono una possibile implementazione del driver. Le prove usano soltanto l’URL e il bearer di lettura per interrogare la fonte.
 
 ## 7. Sonde e processo
 - `GET /health/live` restituisce `204`.

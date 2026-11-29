@@ -248,7 +248,7 @@ func TestDurableDelayDuplicateAndAtomicity(t *testing.T) {
 		t.Fatal("wrong explicit delete")
 	}
 	l.restart()
-	l.clock = l.clock.Add(4 * time.Second)
+	l.clock = l.clock.Add(4*time.Second + time.Nanosecond)
 	late := l.expected("since=" + decimalSeq(del.Sequence)).Rows[0]
 	snapshot := l.page(itemsURL + "?mode=SNAPSHOT")
 	if late.Item.Revision != 2 || late.Kind != "LATE_UPDATE" || late.Lateness == nil || *late.Lateness != "PT5S" ||
@@ -281,7 +281,7 @@ func TestSchemaRenderingAndRevert(t *testing.T) {
 		}
 		ledger := l.expected("collection=edicole&renderAs=" + page.Version)
 		row := ledger.Rows[1]
-		if row.EmittedSchemaVersion != first.Version || row.RenderedSchemaVersion != page.Version || row.ContentSha256 != digest(page.Items[0]) {
+		if row.EmittedSchemaVersion != first.Version || row.RenderedSchemaVersion != page.Version || row.ContentSha256 != itemHash(page.Items[0]) {
 			t.Fatal("renderAs differs from delivered content")
 		}
 		previous = page.Version
@@ -385,17 +385,18 @@ func TestCanonicalVectors(t *testing.T) {
 func (l *lab) expiry(path, token, reason string) {
 	l.Helper()
 	r := decode[struct{ Code, Reason, Epoch string }](l.T, l.request("GET", path, "", token, 410))
-	if r.Code != "CURSOR_EXPIRED" || r.Reason != reason || (reason == "EPOCH_CHANGED" && r.Epoch != l.Epoch) {
+	if r.Code != "SOURCE_CURSOR_EXPIRED" || r.Reason != reason || (reason == "EPOCH_CHANGED" && r.Epoch != l.Epoch) {
 		l.Fatalf("unexpected expiry: %+v", r)
 	}
 }
 
 func TestSnapshotRetainedDelete(t *testing.T) {
 	l := newLab(t)
-	for _, id := range []string{"C", "B", "A"} {
+	for _, id := range []string{"B", "A"} {
 		l.inject("edicole", "create", id)
 	}
 	deletion := l.inject("edicole", "delete", "B").Rows[0]
+	l.inject("edicole", "create", "C")
 	base := itemsURL + "?mode=SNAPSHOT"
 	first := l.page(base + "&limit=1")
 	expires := deletion.RecordedAt.Add(l.cfg.Retention)
@@ -406,8 +407,8 @@ func TestSnapshotRetainedDelete(t *testing.T) {
 	l.command("clock", `{"advance":"P7D"}`)
 	w := l.request("GET", base+"&page="+*first.Next, "", "reader", 200)
 	middle := decode[envelope](t, w)
-	wire := decode[struct{ Items []object }](t, w)
-	if len(wire.Items) != 1 || digest(wire.Items[0]) != deletion.ContentSha256 || deletion.Epoch != first.Epoch {
+	wire := decode[struct{ Items []v3Item }](t, w)
+	if len(wire.Items) != 1 || wire.Items[0].hash() != deletion.ContentSha256 || deletion.Epoch != first.Epoch {
 		t.Fatal("snapshot DELETE wire content or epoch differs from its ledger row")
 	}
 	if !middle.HasMore || middle.Next == nil || middle.SnapshotAt == nil || first.SnapshotAt == nil || !middle.SnapshotAt.Equal(*first.SnapshotAt) ||
@@ -528,7 +529,7 @@ func TestSnapshotMatchesStateWithHiddenCursorDeletes(t *testing.T) {
 				continue
 			}
 			it, ok := want[row.ID]
-			if !ok || it.Revision != row.Revision || !reflect.DeepEqual(it.Properties, row.Properties) || digest(it) != row.ContentSha256 {
+			if !ok || it.Revision != row.Revision || !reflect.DeepEqual(it.Properties, row.Properties) || itemHash(it) != row.ContentSha256 {
 				t.Fatal("snapshot and expected state disagree")
 			}
 			delete(want, row.ID)

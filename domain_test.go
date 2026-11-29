@@ -106,7 +106,7 @@ func TestDeterministicGenerationAndProjection(t *testing.T) {
 		if len(l.Pending) != 2 {
 			t.Fatal("automatic late percentage")
 		}
-		l.clock = l.clock.Add(time.Second)
+		l.clock = l.Pending[len(l.Pending)-1].Due
 		if err := l.cycle(); err != nil {
 			t.Fatal(err)
 		}

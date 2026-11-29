@@ -21,18 +21,25 @@ const journalFormat = "ouf.vertical-mock-journal.v1"
 
 // A pending record has no arrival sequence until its due time.
 type record struct {
-	Origin     string    `json:"origin"`
-	Kind       string    `json:"kind"`
-	Lateness   string    `json:"lateness,omitempty"`
-	Due        time.Time `json:"due,omitempty"`
-	Seq        int64     `json:"seq"`
-	Collection string    `json:"collection"`
-	Version    string    `json:"schemaVersion"`
-	RecordedAt time.Time `json:"recordedAt"`
-	ID         string    `json:"id"`
-	Revision   int64     `json:"revision"`
-	Op         string    `json:"op"`
-	ChangedAt  time.Time `json:"changedAt"`
+	Origin         string                  `json:"origin"`
+	Kind           string                  `json:"kind"`
+	Lateness       string                  `json:"lateness,omitempty"`
+	Due            time.Time               `json:"due,omitempty"`
+	Seq            int64                   `json:"seq"`
+	Collection     string                  `json:"collection"`
+	Version        string                  `json:"schemaVersion"`
+	RecordedAt     time.Time               `json:"recordedAt"`
+	ID             string                  `json:"id"`
+	Revision       int64                   `json:"revision"`
+	Op             string                  `json:"op"`
+	ChangedAt      time.Time               `json:"changedAt"`
+	SnapshotHidden bool                    `json:"snapshotHidden,omitempty"`
+	Properties     map[string]fixtureValue `json:"properties,omitempty"`
+}
+
+type fixtureValue struct {
+	Type  string `json:"type"`
+	Value string `json:"value"`
 }
 
 type collection struct {
@@ -256,6 +263,9 @@ func (s *store) replay(f *os.File) error {
 }
 
 func indexEvent(index map[string]record, e record) {
+	if e.Kind == "CONFLICT" {
+		return
+	}
 	if prev, ok := index[e.ID]; !ok || e.Revision > prev.Revision || (e.Revision == prev.Revision && e.Seq > prev.Seq) {
 		index[e.ID] = e
 	}
@@ -317,6 +327,13 @@ func (s *store) commit(tx transaction) error {
 	now := s.now()
 	if tx.Offset != nil {
 		now = s.at.Add(*tx.Offset)
+	}
+	for _, events := range [][]record{tx.Events, tx.Pending} {
+		for _, e := range events {
+			if e.ChangedAt.After(now) {
+				now = e.ChangedAt
+			}
+		}
 	}
 	tx.Observed = &now
 	f, err := os.OpenFile(s.path, os.O_WRONLY|os.O_APPEND, 0600)
@@ -385,6 +402,9 @@ func (s *store) reset(d domain) error {
 }
 
 func (c *collection) offersEvent(e record) bool {
+	if e.Kind == "SNAPSHOT_HIDE" || e.Kind == "SNAPSHOT_SHOW" {
+		return false
+	}
 	return e.Op != "DELETE" || c.Definition.Delta.Deletions == "EXPLICIT"
 }
 

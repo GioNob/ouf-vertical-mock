@@ -254,11 +254,15 @@ func (s v3Suite) eventRules(t *testing.T, c v3Collection) {
 	_, newer := pull(wantUpdate, "UPSERT", "APPLIED") // R6
 	v3Require(t, m.state(c.Epoch, id).binding == initial.binding && newer.Revision > original.Revision, "R6 lost its binding or did not advance")
 	before := m.state(c.Epoch, id)
+	conflictRevision := original.Revision
+	if v3Delay(t, c) == 0 {
+		conflictRevision = newer.Revision
+	}
 	// The cursor is held at the last confirmed position on either occurrence.
-	s.inject(t, c, "conflict", id, object{"revision": original.Revision})
+	s.inject(t, c, "conflict", id, object{"revision": conflictRevision})
 	for range 2 {
 		conflicted := s.cursorPage(t, c, cursor)
-		it := onlyV3Item(t, conflicted, id, original.Revision, "DELETE")
+		it := onlyV3Item(t, conflicted, id, conflictRevision, "DELETE")
 		m.observe(t, conflicted, it, "EVENT", 0, "CONFLICT") // R4 precedes R3 and R5
 		v3Require(t, m.state(c.Epoch, id) == before && len(m.effects) == 2, "conflicting replay changed the current state")
 	}

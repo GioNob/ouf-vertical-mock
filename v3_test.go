@@ -216,6 +216,47 @@ func TestV3Mock(t *testing.T) {
 	s.run(t, true, "")
 }
 
+func TestV3EventRulesWithZeroLateness(t *testing.T) {
+	const collection = "edicole"
+	_, s := newV3MockSuite(t)
+	s.do(t, "rate", collection, object{"late": 0, "maxLateness": "PT0S"})
+	s.eventRules(t, s.collection(t, collection))
+}
+
+func TestV3R11CompleteSnapshotWithOlderRevisionOverHTTP(t *testing.T) {
+	const collection, id = "cantieri", "v3-stale-presence"
+	lab, s := newV3MockSuite(t)
+	c := s.collection(t, collection)
+	s.inject(t, c, "create", id, nil)
+	lab.Lock()
+	older := lab.Collections[collection].live[id]
+	lab.Unlock()
+
+	s.inject(t, c, "update", id, nil)
+	active := s.snapshotPage(t, c, "")
+	current := onlyV3Item(t, active, id, 0, "UPSERT")
+	v3Require(t, current.Revision > older.Revision, "fixture did not advance the revision")
+	m := newV3Oracle()
+	m.snapshot(t, []v3Page{active}, 1, map[string]string{id: "APPLIED"})
+	s.inject(t, c, "hide", id, nil)
+	absent := s.snapshotPage(t, c, "")
+	m.snapshot(t, []v3Page{absent}, 2, map[string]string{id: "RETIRED"})
+	retired, effects := m.state(c.Epoch, id), len(m.effects)
+
+	// Simulate a stale source projection for a new snapshot in the same epoch.
+	s.advance(t, "PT1S")
+	lab.Lock()
+	lab.Collections[collection].live[id] = older
+	lab.Unlock()
+	stale := s.snapshotPage(t, c, "")
+	onlyV3Item(t, stale, id, older.Revision, "UPSERT")
+	v3Require(t, stale.SnapshotAt.After(absent.SnapshotAt), "expected a new snapshot after the absence")
+	got := m.stageSnapshot(t, stale, 3, map[string]string{id: "SUPERSEDED"})
+	v3Require(t, got == "COMPLETE" && m.generation == 3 && retired.retiredBy == "ABSENCE" &&
+		retired.revision == current.Revision && m.state(c.Epoch, id) == retired && len(m.effects) == effects,
+		"completed snapshot with an older revision changed the retired object or produced an effect")
+}
+
 func newV3MockSuite(t *testing.T) (*lab, v3Suite) {
 	t.Helper()
 	lab := newLabWithFixtures(t, true)

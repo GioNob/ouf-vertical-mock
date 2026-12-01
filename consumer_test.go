@@ -44,7 +44,7 @@ type consumer struct {
 
 func (c *consumer) apply(it item, basis int64) string {
 	prev, exists := c.Objects[it.ID]
-	hash := digest(it)
+	hash := itemHash(it)
 	equal := it.Revision == prev.Revision && basis == prev.Basis
 	retire := it.Op == "DELETE"
 	outcome := "APPLIED"
@@ -63,7 +63,7 @@ func (c *consumer) apply(it item, basis int64) string {
 	default:
 		switch {
 		case retire && exists && prev.Retired:
-			outcome = "DUPLICATE" // R9 still advances lastKey
+			outcome = "REVISION_ADVANCED"
 		case retire:
 			outcome = "RETIRED" // R7, R10
 		case exists && prev.Retired:
@@ -275,7 +275,7 @@ func checkInvariants(l *lab, c *consumer) {
 			if r.Sequence > asOf {
 				break
 			}
-			if r.Sequence <= since || r.ContentSha256 != digest(r.Item) || r.RenderedSchemaVersion != c.Version {
+			if r.Sequence <= since || r.ContentSha256 != itemHash(r.Item) || r.RenderedSchemaVersion != c.Version {
 				l.Fatalf("invalid oracle row %d", r.Sequence)
 			}
 			want[key{r.Item.ID, r.Item.Revision, r.ContentSha256}]++
@@ -436,11 +436,11 @@ func TestReferenceRulesAndRecovery(t *testing.T) {
 	c := consumer{Bundle: "first", Objects: map[string]lastState{}}
 	it := item{ID: "A", Revision: 2, Op: "DELETE"}
 	if c.apply(it, 0) != "RETIRED" || c.Objects["A"].UUID != "" || c.apply(it, 0) != "DUPLICATE" {
-		t.Fatal("R10/R2")
+		t.Fatal("initial retirement or replay")
 	}
 	it.Revision++
-	if c.apply(it, 0) != "DUPLICATE" || c.Objects["A"].Revision != 3 {
-		t.Fatal("R9")
+	if c.apply(it, 0) != "REVISION_ADVANCED" || c.Objects["A"].Revision != 3 {
+		t.Fatal("tombstone revision did not advance")
 	}
 	it.Op, it.Revision = "UPSERT", 4
 	if c.apply(it, 0) != "REACTIVATED" || c.Objects["A"].UUID == "" {

@@ -132,7 +132,7 @@ func (s *store) records(p position) []record {
 	var rows []record
 	if p.Mode == "SNAPSHOT" {
 		for _, e := range s.stateAt(p.Collection, p.High) {
-			if e.Op != "DELETE" || (c.offersEvent(e) && e.Seq > p.Low) {
+			if !e.SnapshotHidden && (e.Op != "DELETE" || (c.offersEvent(e) && e.Seq > p.Low)) {
 				rows = append(rows, e)
 			}
 		}

@@ -20,9 +20,12 @@ func (s *store) row(e record, version string) object {
 			visibility = "SNAPSHOT_ONLY"
 		}
 	}
+	if e.Kind == "SNAPSHOT_HIDE" || e.Kind == "SNAPSHOT_SHOW" {
+		visibility = "SNAPSHOT_ONLY"
+	}
 	return object{"sequence": e.Seq, "epoch": s.Epoch, "recordedAt": e.RecordedAt, "collection": e.Collection,
 		"origin": e.Origin, "kind": e.Kind, "lateness": lateness, "deleteVisibility": visibility,
-		"emittedSchemaVersion": e.Version, "renderedSchemaVersion": version, "item": it, "contentSha256": digest(it)}
+		"emittedSchemaVersion": e.Version, "renderedSchemaVersion": version, "item": it, "contentSha256": itemHash(it)}
 }
 
 func (s *store) ledger(q url.Values, name string, state bool) (any, *problem) {
@@ -68,7 +71,7 @@ func (s *store) ledger(q url.Values, name string, state bool) (any, *problem) {
 		var next any
 		for _, id := range slices.Sorted(maps.Keys(index)) {
 			e := index[id]
-			if id <= after || (e.Op == "DELETE" && e.Seq <= s.Floor) {
+			if id <= after || e.SnapshotHidden || (e.Op == "DELETE" && e.Seq <= s.Floor) {
 				continue
 			}
 			if len(items) == limit {
@@ -80,7 +83,7 @@ func (s *store) ledger(q url.Values, name string, state bool) (any, *problem) {
 				row["deletedAt"] = e.ChangedAt
 			} else {
 				it := render(s.Seed, e, c.Versions[version])
-				row["changedAt"], row["properties"], row["contentSha256"] = it.ChangedAt, it.Properties, digest(it)
+				row["changedAt"], row["properties"], row["contentSha256"] = it.ChangedAt, it.Properties, itemHash(it)
 			}
 			items = append(items, row)
 		}
@@ -119,5 +122,5 @@ func (s *store) ledger(q url.Values, name string, state bool) (any, *problem) {
 		}
 		rows = append(rows, s.row(e, v))
 	}
-	return object{"schemaVersion": s.version(name), "rows": rows, "nextSince": next, "hasMore": more}, nil
+	return object{"schemaVersion": s.version(name), "epoch": s.Epoch, "rows": rows, "nextSince": next, "hasMore": more}, nil
 }

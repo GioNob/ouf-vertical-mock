@@ -104,12 +104,12 @@ func (s *store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	status := 200
 	if prob != nil {
 		status = prob.status
-		msg := object{"code": prob.code, "message": http.StatusText(status), "schemaVersion": version}
+		msg := object{"code": prob.code, "message": http.StatusText(status), "schemaVersion": version, "epoch": s.Epoch}
 		switch prob {
 		case expired:
-			msg["reason"] = "RETENTION"
+			msg["reason"], msg["sourceCode"] = "RETENTION", "SOURCE_CURSOR_EXPIRED"
 		case oldEpoch:
-			msg["reason"], msg["epoch"] = "EPOCH_CHANGED", s.Epoch
+			msg["reason"], msg["sourceCode"] = "EPOCH_CHANGED", "SOURCE_CURSOR_EXPIRED"
 		}
 		if s.Collections[name] != nil {
 			msg["collection"] = name
@@ -178,7 +178,7 @@ func (s *store) read(w http.ResponseWriter, r *http.Request, path []string, name
 	case "schema":
 		s.lastRead[name] = now
 		sc := c.Versions[c.Active]
-		return object{"collection": name, "schemaVersion": c.Active, "fields": sc.Fields, "key": sc.Key,
+		return object{"collection": name, "epoch": s.Epoch, "schemaVersion": c.Active, "fields": sc.Fields, "key": sc.Key,
 			"geometry": sc.Geometry, "fieldsSha256": digest(sc.Fields)}, nil
 	case "items":
 		data, prob := s.items(name, r.URL.Query())

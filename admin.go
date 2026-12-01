@@ -146,16 +146,33 @@ func (s *store) admin(r *http.Request, raw []byte, name string) (any, *problem) 
 	case "/admin/inject":
 		e := injection{Count: 1}
 		if !payload(raw, &e) || name == "" || e.Count < 1 || e.Count > 10000 ||
-			!slices.Contains([]string{"create", "update", "delete", "late", "duplicate"}, e.Kind) {
+			!slices.Contains([]string{"create", "update", "delete", "late", "duplicate", "tombstone", "conflict", "hide", "show"}, e.Kind) {
 			return nil, invalid
 		}
-		limit, _ := duration(s.Collections[name].Rate.MaxLateness)
+		if (e.Revision != nil && (*e.Revision < 1 || e.ID == "" || e.Count != 1 || e.Kind == "hide" || e.Kind == "show")) ||
+			(slices.Contains([]string{"tombstone", "conflict", "hide", "show"}, e.Kind) && (e.ID == "" || e.Count != 1)) {
+			return nil, invalid
+		}
+		if len(e.Properties) != 0 && !slices.Contains([]string{"create", "update", "late", "conflict"}, e.Kind) {
+			return nil, invalid
+		}
+		if !s.cfg.V3Fixtures && (e.Revision != nil || len(e.Properties) != 0 ||
+			slices.Contains([]string{"tombstone", "conflict", "hide", "show"}, e.Kind)) {
+			return nil, invalid
+		}
+		c := s.Collections[name]
+		properties, ok := provenanceOverrides(c.Versions[c.Active], e.Properties)
+		if !ok {
+			return nil, invalid
+		}
+		e.overrides = properties
+		limit, _ := duration(c.Rate.MaxLateness)
 		if e.Kind == "late" {
 			if e.Lateness == "" {
 				e.Lateness = iso(limit)
 			}
 			d, err := duration(e.Lateness)
-			if err != nil || d < time.Second || d > limit {
+			if err != nil || d <= 0 || d > limit || (!s.cfg.V3Fixtures && d < time.Second) {
 				return nil, invalid
 			}
 		} else if e.Lateness != "" {
@@ -230,7 +247,7 @@ func (s *store) admin(r *http.Request, raw []byte, name string) (any, *problem) 
 		default:
 		}
 	}
-	reply["schemaVersion"], reply["nextSince"] = s.version(name), s.head()
+	reply["schemaVersion"], reply["nextSince"], reply["epoch"] = s.version(name), s.head(), s.Epoch
 	rows := make([]object, 0, len(tx.Events))
 	for _, e := range tx.Events {
 		rows = append(rows, s.row(e, e.Version))

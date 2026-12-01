@@ -17,22 +17,39 @@ import (
 	"time"
 )
 
-const journalFormat = "ouf.vertical-mock-journal.v1"
+const (
+	journalFormat        = "ouf.vertical-mock-journal.v1"
+	fixtureJournalFormat = "ouf.vertical-mock-journal.v2"
+)
+
+func (c config) journalFormat() string {
+	if c.V3Fixtures {
+		return fixtureJournalFormat
+	}
+	return journalFormat
+}
 
 // A pending record has no arrival sequence until its due time.
 type record struct {
-	Origin     string    `json:"origin"`
-	Kind       string    `json:"kind"`
-	Lateness   string    `json:"lateness,omitempty"`
-	Due        time.Time `json:"due,omitempty"`
-	Seq        int64     `json:"seq"`
-	Collection string    `json:"collection"`
-	Version    string    `json:"schemaVersion"`
-	RecordedAt time.Time `json:"recordedAt"`
-	ID         string    `json:"id"`
-	Revision   int64     `json:"revision"`
-	Op         string    `json:"op"`
-	ChangedAt  time.Time `json:"changedAt"`
+	Origin         string                  `json:"origin"`
+	Kind           string                  `json:"kind"`
+	Lateness       string                  `json:"lateness,omitempty"`
+	Due            time.Time               `json:"due,omitempty"`
+	Seq            int64                   `json:"seq"`
+	Collection     string                  `json:"collection"`
+	Version        string                  `json:"schemaVersion"`
+	RecordedAt     time.Time               `json:"recordedAt"`
+	ID             string                  `json:"id"`
+	Revision       int64                   `json:"revision"`
+	Op             string                  `json:"op"`
+	ChangedAt      time.Time               `json:"changedAt"`
+	SnapshotHidden bool                    `json:"snapshotHidden,omitempty"`
+	Properties     map[string]fixtureValue `json:"properties,omitempty"`
+}
+
+type fixtureValue struct {
+	Type  string `json:"type"`
+	Value string `json:"value"`
 }
 
 type collection struct {
@@ -115,7 +132,7 @@ func fresh(c config, d domain) (checkpoint, error) {
 	if _, err := rand.Read(key); err != nil {
 		return checkpoint{}, err
 	}
-	cp := checkpoint{Format: journalFormat, Epoch: hex.EncodeToString(key[:16]), Key: hex.EncodeToString(key[16:]),
+	cp := checkpoint{Format: c.journalFormat(), Epoch: hex.EncodeToString(key[:16]), Key: hex.EncodeToString(key[16:]),
 		Seed: c.Seed, Cycle: c.Cycle, Domain: d, DomainHash: d.fileHash, Collections: map[string]*collection{}, Windows: map[string]window{}, Outages: map[string]outage{}}
 	for _, def := range d.Collections {
 		sc := def.schema()
@@ -204,7 +221,10 @@ func (s *store) replay(f *os.File) error {
 		}
 		if tx.Checkpoint != nil {
 			cp := tx.Checkpoint
-			if cp.Format != journalFormat || len(cp.Key) != 64 || len(cp.Epoch) != 32 || cp.Cycle < time.Second || cp.Windows == nil || cp.Outages == nil || len(cp.Collections) == 0 {
+			if cp.Format != s.cfg.journalFormat() {
+				return fmt.Errorf("journal format %q does not match configured format %q", cp.Format, s.cfg.journalFormat())
+			}
+			if len(cp.Key) != 64 || len(cp.Epoch) != 32 || cp.Cycle < time.Second || cp.Windows == nil || cp.Outages == nil || len(cp.Collections) == 0 {
 				return fmt.Errorf("invalid journal header")
 			}
 			if len(cp.DomainHash) != 64 || cp.Domain.Format != domainFormat || len(cp.Domain.Collections) != len(cp.Collections) {
@@ -256,6 +276,9 @@ func (s *store) replay(f *os.File) error {
 }
 
 func indexEvent(index map[string]record, e record) {
+	if e.Kind == "CONFLICT" {
+		return
+	}
 	if prev, ok := index[e.ID]; !ok || e.Revision > prev.Revision || (e.Revision == prev.Revision && e.Seq > prev.Seq) {
 		index[e.ID] = e
 	}
@@ -317,6 +340,13 @@ func (s *store) commit(tx transaction) error {
 	now := s.now()
 	if tx.Offset != nil {
 		now = s.at.Add(*tx.Offset)
+	}
+	for _, events := range [][]record{tx.Events, tx.Pending} {
+		for _, e := range events {
+			if e.ChangedAt.After(now) {
+				now = e.ChangedAt
+			}
+		}
 	}
 	tx.Observed = &now
 	f, err := os.OpenFile(s.path, os.O_WRONLY|os.O_APPEND, 0600)
@@ -385,6 +415,9 @@ func (s *store) reset(d domain) error {
 }
 
 func (c *collection) offersEvent(e record) bool {
+	if e.Kind == "SNAPSHOT_HIDE" || e.Kind == "SNAPSHOT_SHOW" {
+		return false
+	}
 	return e.Op != "DELETE" || c.Definition.Delta.Deletions == "EXPLICIT"
 }
 

@@ -5,17 +5,53 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"math"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
 )
 
 type injection struct {
-	Collection string `json:"collection"`
-	Kind       string `json:"kind"`
-	ID         string `json:"id"`
-	Count      int    `json:"count"`
-	Lateness   string `json:"lateness"`
+	Collection string            `json:"collection"`
+	Kind       string            `json:"kind"`
+	ID         string            `json:"id"`
+	Count      int               `json:"count"`
+	Lateness   string            `json:"lateness"`
+	Revision   *int64            `json:"revision"`
+	Properties map[string]string `json:"properties"`
+	overrides  map[string]fixtureValue
+}
+
+// Laboratory provenance is inert text. Parse it locally to validate its shape.
+func provenanceOverrides(sc schema, values map[string]string) (map[string]fixtureValue, bool) {
+	if len(values) == 0 {
+		return nil, true
+	}
+	out := make(map[string]fixtureValue, len(values))
+	for name, value := range values {
+		var kind string
+		switch name {
+		case "SOURCE_URL":
+			u, err := url.Parse(value)
+			if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
+				return nil, false
+			}
+			kind = "string"
+		case "CONSULTED_ON":
+			if _, err := time.Parse(time.DateOnly, value); err != nil {
+				return nil, false
+			}
+			kind = "date"
+		default:
+			return nil, false
+		}
+		if !slices.ContainsFunc(sc.Fields, func(f field) bool { return f.Name == name && f.Type == kind }) {
+			return nil, false
+		}
+		out[name] = fixtureValue{Type: kind, Value: value}
+	}
+	return out, true
 }
 
 // Stable initial order and constant-time insert/remove keep a large batch
@@ -82,6 +118,12 @@ func (s *store) plan(tx *transaction, in injection, now time.Time) error {
 	}
 	arrive := func(e record) {
 		e.RecordedAt = now
+		if len(tx.Events) > 0 && tx.Events[len(tx.Events)-1].RecordedAt.After(e.RecordedAt) {
+			e.RecordedAt = tx.Events[len(tx.Events)-1].RecordedAt
+		}
+		if e.ChangedAt.After(e.RecordedAt) {
+			e.RecordedAt = e.ChangedAt
+		}
 		e.Seq = s.head() + int64(len(tx.Events)) + 1
 		tx.Events = append(tx.Events, e)
 		indexEvent(visible, e)
@@ -121,14 +163,32 @@ func (s *store) plan(tx *transaction, in injection, now time.Time) error {
 			return true
 		}
 		if kind == "duplicate" {
-			if !duplicate(in.ID) {
+			if in.Revision != nil {
+				e, ok := s.recentRevision(in.Collection, in.ID, *in.Revision, now, limit)
+				if !ok {
+					return fmt.Errorf("no retained revision within maxLateness")
+				}
+				e.Kind, e.Origin, e.Lateness, e.Version = "DUPLICATE", origin, "", c.Active
+				// Preserve an active snapshot mask when replaying its revision.
+				e.SnapshotHidden = visible[e.ID].Revision == e.Revision && visible[e.ID].SnapshotHidden
+				arrive(e)
+			} else if !duplicate(in.ID) {
 				return fmt.Errorf("no visible target within maxLateness")
 			}
 			continue
 		}
+		if kind == "conflict" || kind == "hide" || kind == "show" {
+			e, err := s.fixtureRecord(c, visible[in.ID], in, now, limit)
+			if err != nil {
+				return err
+			}
+			arrive(e)
+			continue
+		}
 		e := record{Collection: in.Collection, Version: c.Active, Origin: origin, Kind: strings.ToUpper(kind),
-			ChangedAt: now, ID: in.ID, Revision: 1, Op: "UPSERT"}
-		if kind == "create" {
+			ChangedAt: now, ID: in.ID, Op: "UPSERT"}
+		switch kind {
+		case "create":
 			if e.ID == "" {
 				base := fmt.Sprintf("%s%06d", c.Definition.Prefix, n)
 				e.ID = base
@@ -136,23 +196,43 @@ func (s *store) plan(tx *transaction, in injection, now time.Time) error {
 					e.ID = fmt.Sprintf("%s-%d", base, suffix)
 				}
 			}
-			if prev, ok := latest[e.ID]; ok {
-				if prev.Op != "DELETE" {
-					return fmt.Errorf("target already exists")
-				}
-				e.Revision = prev.Revision + 1
+			if prev, ok := latest[e.ID]; ok && prev.Op != "DELETE" {
+				return fmt.Errorf("target already exists")
 			}
-		} else {
+		case "tombstone":
+			if c.Definition.Delta.Deletions != "EXPLICIT" || (latest[e.ID].ID != "" && latest[e.ID].Op != "DELETE") {
+				return fmt.Errorf("tombstone requires an unknown or deleted target in an explicit deletion collection")
+			}
+		default:
 			target, ok := live.choose(in.ID, draw(1))
 			if !ok {
 				return fmt.Errorf("no live target")
 			}
-			e.ID, e.Revision = target, latest[target].Revision+1
+			e.ID = target
 		}
-		if kind == "delete" {
+		prev := latest[e.ID]
+		if in.Revision != nil {
+			if *in.Revision <= prev.Revision {
+				return fmt.Errorf("revision must advance")
+			}
+			e.Revision = *in.Revision
+		} else {
+			if prev.Revision == math.MaxInt64 {
+				if origin == "GENERATED" {
+					continue
+				}
+				return fmt.Errorf("revision exhausted")
+			}
+			e.Revision = prev.Revision + 1
+		}
+		if !e.ChangedAt.After(prev.ChangedAt) {
+			e.ChangedAt = prev.ChangedAt.Add(time.Nanosecond)
+		}
+		if kind == "delete" || kind == "tombstone" {
 			e.Op = "DELETE"
 			live.remove(e.ID)
 		} else {
+			e.Properties = applyOverrides(prev.Properties, in.overrides)
 			live.add(e.ID)
 		}
 		indexEvent(latest, e)
@@ -161,7 +241,7 @@ func (s *store) plan(tx *transaction, in injection, now time.Time) error {
 			if delay == 0 {
 				delay = time.Second * time.Duration(1+draw(4)%uint64(limit/time.Second))
 			}
-			e.Kind, e.Due, e.Lateness = "LATE_UPDATE", now.Add(delay), iso(delay)
+			e.Kind, e.Due, e.Lateness = "LATE_UPDATE", e.ChangedAt.Add(delay), iso(delay)
 			tx.Pending = append(tx.Pending, e)
 		} else {
 			arrive(e)
@@ -171,6 +251,61 @@ func (s *store) plan(tx *transaction, in injection, now time.Time) error {
 		}
 	}
 	return nil
+}
+
+func applyOverrides(original, overrides map[string]fixtureValue) map[string]fixtureValue {
+	if len(overrides) == 0 {
+		return original
+	}
+	merged := make(map[string]fixtureValue, len(original)+len(overrides))
+	maps.Copy(merged, original)
+	maps.Copy(merged, overrides)
+	return merged
+}
+
+func (s *store) recentRevision(collection, id string, revision int64, now time.Time, limit time.Duration) (record, bool) {
+	for _, e := range slices.Backward(s.history) {
+		if e.Collection != collection || e.ID != id || e.Revision != revision || now.Sub(e.ChangedAt) > limit {
+			continue
+		}
+		switch e.Kind {
+		case "CONFLICT", "SNAPSHOT_HIDE", "SNAPSHOT_SHOW":
+			continue
+		}
+		return e, true
+	}
+	return record{}, false
+}
+
+func (s *store) fixtureRecord(c *collection, e record, in injection, now time.Time, limit time.Duration) (record, error) {
+	if in.Kind == "conflict" {
+		if in.Revision != nil {
+			e, _ = s.recentRevision(in.Collection, in.ID, *in.Revision, now, limit)
+		}
+		if e.ID == "" || now.Sub(e.ChangedAt) > limit || !c.offersEvent(e) {
+			return record{}, fmt.Errorf("no visible target within maxLateness")
+		}
+		original := render(s.Seed, e, c.Versions[c.Active])
+		if len(in.overrides) != 0 {
+			e.Properties = applyOverrides(e.Properties, in.overrides)
+		} else if e.Op == "UPSERT" && c.Definition.Delta.Deletions == "EXPLICIT" {
+			e.Op = "DELETE"
+		} else {
+			e.Op = "UPSERT"
+		}
+		if itemHash(original) == itemHash(render(s.Seed, e, c.Versions[c.Active])) {
+			return record{}, fmt.Errorf("conflict must change the rendered item")
+		}
+		e.Kind = "CONFLICT"
+	} else {
+		hide := in.Kind == "hide"
+		if c.Definition.Delta.Deletions != "SNAPSHOT_ABSENCE" || e.Op != "UPSERT" || e.SnapshotHidden == hide {
+			return record{}, fmt.Errorf("snapshot visibility target unavailable")
+		}
+		e.Kind, e.SnapshotHidden = "SNAPSHOT_"+strings.ToUpper(in.Kind), hide
+	}
+	e.Origin, e.Version, e.Lateness = "INJECTED", c.Active, ""
+	return e, nil
 }
 
 func (s *store) cycle() error {

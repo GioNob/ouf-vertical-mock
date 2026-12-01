@@ -16,6 +16,7 @@ type config struct {
 	Cycle, Retention, MaxLate time.Duration
 	ReadInterval              time.Duration
 	ClockControl              bool
+	V3Fixtures                bool
 	ReadToken, AdminToken     [32]byte
 }
 
@@ -135,6 +136,13 @@ func loadConfig() (config, error) {
 	case "disabled":
 	default:
 		return c, fmt.Errorf("invalid OUF_MOCK_CLOCK_CONTROL")
+	}
+	switch setting("V3_FIXTURES", "disabled") {
+	case "enabled":
+		c.V3Fixtures = true
+	case "disabled":
+	default:
+		return c, fmt.Errorf("invalid OUF_MOCK_V3_FIXTURES")
 	}
 	if c.ReadToken, err = tokenFile("READ_TOKEN_FILE"); err != nil {
 		return c, err

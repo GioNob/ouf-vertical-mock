@@ -599,7 +599,7 @@
       "Token": { "type": "string", "minLength": 1, "examples": ["<posizione-opaca>"] },
       "Instant": { "type": "string", "format": "date-time", "pattern": "Z$" },
       "Duration": {
-        "type": "string", "format": "duration",
+        "type": "string", "pattern": "^P(?!$)([0-9]+D)?(T(?=[0-9])([0-9]+H)?([0-9]+M)?([0-9]+(\\.[0-9]{1,9})?S)?)?$",
         "description": "Durata ISO 8601 espressa in giorni, ore, minuti e secondi, anche frazionari."
       },
       "Mode": { "type": "string", "enum": ["CURSOR", "WATERMARK", "SNAPSHOT"] },

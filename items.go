@@ -54,7 +54,8 @@ type position struct {
 	Limit                   int
 	Since, At               time.Time
 	After, MaxLateness      string
-	Status                  string `json:",omitempty"`
+	Status                  string   `json:",omitempty"`
+	Fields                  []string `json:",omitempty"`
 }
 
 var b64 = base64.RawURLEncoding
@@ -207,7 +208,7 @@ func (s *store) items(name string, q url.Values) (envelope, *problem) {
 	}
 	hasPosition := q.Has(key)
 	for k, vs := range q {
-		if len(vs) != 1 || (k != "limit" && k != "mode" && k != key && k != "status" &&
+		if len(vs) != 1 || (k != "limit" && k != "mode" && k != key && k != "status" && k != "fields" &&
 			!(mode == "WATERMARK" && !hasPosition && (k == "changedSince" || k == "afterId"))) {
 			return out, badPosition
 		}
@@ -237,6 +238,29 @@ func (s *store) items(name string, q url.Values) (envelope, *problem) {
 		}
 		p.Status = status
 	}
+	names := p.Fields
+	if q.Has("fields") {
+		names = strings.Split(q.Get("fields"), ",")
+		slices.Sort(names)
+		names = slices.Compact(names)
+	}
+	fields := sc.Fields
+	if len(names) != 0 {
+		fields = make([]field, 0, len(names))
+		for _, name := range names {
+			i, found := slices.BinarySearchFunc(sc.Fields, name, func(f field, name string) int {
+				return cmp.Compare(f.Name, name)
+			})
+			if !found {
+				return out, &problem{400, "INVALID_FIELDS"}
+			}
+			fields = append(fields, sc.Fields[i])
+		}
+	}
+	if hasPosition && !slices.Equal(names, p.Fields) {
+		return out, badPosition
+	}
+	p.Fields = names
 	if hasPosition {
 		if p.Tail {
 			id := digest(q.Get(key))
@@ -276,15 +300,18 @@ func (s *store) items(name string, q url.Values) (envelope, *problem) {
 	rows := s.records(p)
 	end := min(limit, len(rows))
 	for _, e := range rows[:end] {
-		out.Items = append(out.Items, render(s.Seed, e, sc))
+		out.Items = append(out.Items, renderFields(s.Seed, e, sc, fields))
 	}
 	out.HasMore = end < len(rows)
-	tail := position{Collection: name, Mode: "CURSOR", Epoch: s.Epoch, At: p.At, Tail: true, Low: p.High, High: p.High, Poll: p.Poll + 1, Status: p.Status}
+	tail := position{Collection: name, Mode: "CURSOR", Epoch: s.Epoch, At: p.At, Tail: true, Low: p.High, High: p.High, Poll: p.Poll + 1, Status: p.Status, Fields: p.Fields}
 	if mode == "SNAPSHOT" {
 		complete := !out.HasMore
 		snapshot := []any{s.Epoch, name, p.High, p.At}
 		if p.Status != "" {
 			snapshot = append(snapshot, p.Status)
+		}
+		if len(p.Fields) != 0 {
+			snapshot = append(snapshot, p.Fields)
 		}
 		id := digest(snapshot)
 		out.SnapshotID, out.SnapshotComplete = &id, &complete
@@ -299,6 +326,9 @@ func (s *store) items(name string, q url.Values) (envelope, *problem) {
 				out.Resume.Watermark = map[string]string{"changedSince": p.At.Add(-d).Format(time.RFC3339Nano)}
 				if p.Status != "" {
 					out.Resume.Watermark["status"] = p.Status
+				}
+				if len(p.Fields) != 0 {
+					out.Resume.Watermark["fields"] = strings.Join(p.Fields, ",")
 				}
 			}
 		}

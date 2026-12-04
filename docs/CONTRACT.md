@@ -75,9 +75,16 @@ Nel repository e nell'immagine non ci sono dati reali, indirizzi, domini o accou
 - `CURSOR`: `cursor`, un token opaco. Senza `cursor` la lettura parte dall'inizio della storia conservata. Per il primo caricamento vedi G9 e `ouf.delta-position.v1` §5;
 - `WATERMARK`: la prima pagina usa `changedSince`, una data RFC 3339, e `afterId`, facoltativo. Le pagine successive usano `cursor`;
 - `SNAPSHOT`: `page`, un token opaco;
+- `fields`: proiezione facoltativa delle proprietà in tutte le modalità, per esempio `fields=cap,indirizzo` per `edicole`;
 - `status`: filtro facoltativo sui codici di stato nativi, disponibile per le collezioni con ciclo di vita (§5.1).
 
 Parametri incoerenti con la modalità danno `400 INVALID_POSITION`.
+
+**Proiezione dei campi.** `fields` è una lista di nomi esatti dello schema corrente della collezione, separati da virgola, senza spazi. L'ordine e i duplicati nella lista sono irrilevanti. Un nome vuoto o sconosciuto dà `400 INVALID_FIELDS`. `schemaVersion` e `fieldsSha256` identificano sempre lo schema completo.
+
+La selezione contribuisce a `snapshotId` ed è vincolata ai token firmati `page`, `next` e `resume.cursor`. Nelle continuazioni, omettere `fields` conserva la selezione del token. Se si specifica un insieme valido diverso, la risposta è `400 INVALID_POSITION`. Vale anche per un token emesso senza proiezione. La lista è verificata contro lo schema corrente a ogni richiesta, anche quando viene ereditata. Se un campo selezionato viene rimosso o rinominato, la lettura restituisce `400 INVALID_FIELDS`.
+
+`resume.watermark` include `fields` quando lo snapshot usa una proiezione. La prima richiesta `WATERMARK` e i poll successivi sono nuove letture basate su `changedSince` e `afterId`, che da soli indicano solo un punto temporale. Per mantenere la proiezione, il consumatore invia `fields` con ogni nuovo poll. Durante la paginazione `WATERMARK` la selezione è vincolata al `cursor` come nelle altre modalità.
 
 **Busta:**
 ```json
@@ -91,8 +98,9 @@ Parametri incoerenti con la modalità danno `400 INVALID_POSITION`.
 ```
 - **Rappresentazione:**
   - ogni item della risposta è reso con lo schema di `schemaVersion` della busta, anche nella rilettura di una posizione vecchia. Una risposta corrisponde a uno schema;
-  - `UPSERT` porta tutti i campi dello schema, compreso `id`. `null` compare solo nei campi `nullable`;
-  - `DELETE` non porta `properties`.
+  - tutti gli item portano i metadati tecnici `id`, `revision`, `op` e `changedAt`;
+  - `UPSERT` porta in `properties` solo i campi selezionati. Senza proiezione porta tutti i campi dello schema, compreso `id`. Con una proiezione `properties.id` compare se richiesto. `null` compare solo nei campi `nullable`;
+  - `DELETE` contiene i soli metadati tecnici.
 - **Ordine nella risposta:** `changedAt`, poi `id`, poi `revision`, poi la sequenza di arrivo.
 - **`CURSOR`:**
   - la posizione individua un intervallo della **sequenza di arrivo**;
@@ -118,6 +126,7 @@ Parametri incoerenti con la modalità danno `400 INVALID_POSITION`.
 | Stato | `code` | Quando |
 |---|---|---|
 | 400 | `INVALID_LIMIT`, `INVALID_MODE`, `MODE_NOT_OFFERED`, `INVALID_POSITION` | Parametri non validi o token alterato |
+| 400 | `INVALID_FIELDS` | Lista di proiezione con un nome vuoto o assente dallo schema corrente della collezione |
 | 404 | `UNKNOWN_COLLECTION` | Collezione assente. `schemaVersion` è il digest del catalogo |
 | 410 | `CURSOR_EXPIRED` | Il corpo riporta `sourceCode: "SOURCE_CURSOR_EXPIRED"` e `reason`. `EPOCH_CHANGED` indica una posizione firmata di un’epoca precedente e include l’`epoch` corrente. `RETENTION` indica compattazione, anche per `changedSince` anteriore a `retainedFrom` |
 | 429 | `RATE_LIMITED` | Limite di letture o guasto simulato; c'è sempre `Retry-After` in secondi interi |
@@ -179,7 +188,7 @@ Il dominio sta in un file JSON (`OUF_MOCK_DOMAIN_FILE`), con schema `ouf.vertica
 
 - In `GET /collections` e `GET /collections/{c}/schema`, `stateField` indica il campo in `properties` e `states` elenca i codici disponibili. La scelta degli stati da acquisire spetta al consumatore.
 - In `GET /collections/{c}/items?mode=SNAPSHOT&status=EVASA` si selezionano le SCIA concluse al taglio dello snapshot. `status` accetta uno o più codici nativi separati da virgola. Codici sconosciuti o un filtro su una collezione priva di stati danno `400 INVALID_POSITION`. Per leggere tutti gli stati si omette il filtro all'inizio.
-- Il delta filtrato include gli eventi che hanno uno stato selezionato prima o dopo la modifica. Una riapertura arriva quindi come `UPSERT` con il nuovo stato anche nel delta delle sole concluse. Il `DELETE` di una pratica nel perimetro compare nel delta e nello snapshot finché conservato. Il filtro si conserva in `page`, `resume.cursor` e `next`. Nelle richieste successive si può ometterlo o ripetere lo stesso insieme di stati.
+- Il delta filtrato include gli eventi che hanno uno stato selezionato prima o dopo la modifica. Una riapertura arriva quindi come `UPSERT` anche nel delta delle sole concluse. Se lo stato rientra in `fields`, o la lettura è senza proiezione, l'item riporta il nuovo stato. Il `DELETE` di una pratica nel perimetro compare nel delta e nello snapshot finché conservato. Il filtro si conserva in `page`, `resume.cursor` e `next`. Nelle richieste successive si può ometterlo o ripetere lo stesso insieme di stati.
 - `close` conclude una pratica presentata o riaperta. `update` produce una rettifica mantenendo stato e date amministrative, anche dopo la conclusione. `reopen` riapre una pratica conclusa e azzera la data di conclusione. Queste modifiche avanzano `revision` e `changedAt` sullo stesso `id`. Le date amministrative sono date civili UTC e la data di conclusione vale `null` finché la pratica è aperta. Una nuova chiusura imposta la data della nuova conclusione.
 - La dichiarazione facoltativa `lifecycle` associa `stateField`, `presentedField` e `closedField` a tre campi distinti con generatore `lifecycle`, rispettivamente `string` obbligatorio, `date` obbligatoria e `date` nullable. `initial`, `closed` e `reopened` dichiarano tre codici distinti. Il generatore automatico usa una parte delle operazioni `update` per chiudere o riaprire l'istanza estratta, secondo il suo stato corrente.
 - Il journal riserva gli identificativi già usati per ogni tipo anche dopo cancellazione, compattazione, riavvio e `reset`. Una creazione con un `id` già usato restituisce `409 TARGET_NOT_AVAILABLE`. La garanzia vale nella stessa directory dati con il relativo journal.

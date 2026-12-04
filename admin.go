@@ -146,7 +146,7 @@ func (s *store) admin(r *http.Request, raw []byte, name string) (any, *problem) 
 	case "/admin/inject":
 		e := injection{Count: 1}
 		if !payload(raw, &e) || name == "" || e.Count < 1 || e.Count > 10000 ||
-			!slices.Contains([]string{"create", "update", "delete", "late", "duplicate", "tombstone", "conflict", "hide", "show"}, e.Kind) {
+			!slices.Contains([]string{"create", "update", "delete", "late", "duplicate", "tombstone", "conflict", "hide", "show", "close", "reopen"}, e.Kind) {
 			return nil, invalid
 		}
 		if (e.Revision != nil && (*e.Revision < 1 || e.ID == "" || e.Count != 1 || e.Kind == "hide" || e.Kind == "show")) ||
@@ -161,6 +161,9 @@ func (s *store) admin(r *http.Request, raw []byte, name string) (any, *problem) 
 			return nil, invalid
 		}
 		c := s.Collections[name]
+		if (e.Kind == "close" || e.Kind == "reopen") && (c.Definition.Lifecycle == nil || e.ID == "" || e.Count != 1) {
+			return nil, invalid
+		}
 		properties, ok := provenanceOverrides(c.Versions[c.Active], e.Properties)
 		if !ok {
 			return nil, invalid

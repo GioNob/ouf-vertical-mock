@@ -31,6 +31,7 @@ type definition struct {
 	Generation rate          `json:"generation"`
 	Geometry   *area         `json:"geometry"`
 	Fields     []sourceField `json:"fields"`
+	Lifecycle  *lifecycle    `json:"lifecycle,omitempty"`
 }
 
 type delta struct {
@@ -268,7 +269,7 @@ func (g *generator) UnmarshalJSON(b []byte) error {
 	}
 	allowed := map[string]string{
 		"id": "", "choice": "values", "template": "pattern", "integer": "min max", "decimal": "min max scale",
-		"boolean": "", "date": "from to after minDays maxDays", "datetime": "source from to", "point": "", "polygon": "",
+		"boolean": "", "date": "from to after minDays maxDays", "datetime": "source from to", "point": "", "polygon": "", "lifecycle": "",
 	}
 	params, ok := allowed[value.Kind]
 	if !ok {
@@ -314,6 +315,12 @@ func (g generator) numericBounds() (lo, hi int64, factor float64) {
 }
 
 func (g generator) validate(f field) error {
+	if g.Kind == "lifecycle" {
+		if g.Varies != "" || g.NullPercent != nil {
+			return fmt.Errorf("lifecycle values are set by transitions")
+		}
+		return nil
+	}
 	validType := map[string]string{"id": "string", "choice": "string", "template": "string", "integer": "integer",
 		"decimal": "decimal", "boolean": "boolean", "date": "date", "datetime": "datetime", "point": "geometry", "polygon": "geometry"}
 	if validType[g.Kind] == "" || validType[g.Kind] != f.Type || ((g.Kind == "id") != (f.Name == "id")) {

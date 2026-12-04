@@ -42,7 +42,7 @@ Nel repository e nell'immagine non ci sono dati reali, indirizzi, domini o accou
    "maxLateness": "PT10M", "retention": "P7D", "retainedFrom": "2026-11-17T22:00:00Z",
    "cycle": "PT1M"}]}
 ```
-- `epoch` identifica la storia del journal con 16 byte casuali in esadecimale. Tutte le collezioni condividono l’epoca del catalogo. Il riavvio la conserva e `reset` ne crea una nuova. `id` e `revision` possono ripetersi fra epoche.
+- `epoch` identifica la storia del journal con 16 byte casuali in esadecimale. Tutte le collezioni condividono l’epoca del catalogo. Il riavvio la conserva e `reset` ne crea una nuova. Per edicole e cantieri `id` e `revision` possono ripetersi fra epoche. Le collezioni con ciclo di vita seguono la regola di identità del §5.1.
 - `deletions`:
   - `EXPLICIT`: le cancellazioni sono eventi `DELETE` nei delta e compaiono nello snapshot finché conservate (§4.3);
   - `SNAPSHOT_ABSENCE`: nessun `DELETE` nelle modalità a delta; un oggetto cancellato sparisce solo dagli snapshot. In questo caso `SNAPSHOT` deve essere fra le `deltaModes`.
@@ -65,6 +65,7 @@ Nel repository e nell'immagine non ci sono dati reali, indirizzi, domini o accou
 - **`schemaVersion`** è lo SHA-256 del JSON canonico di `[fields ordinati, key, geometry]`. È opaco e deterministico:
   - lo stesso schema ha sempre la stessa versione, anche dopo un ritorno a uno schema precedente;
   - qualsiasi differenza di nome, tipo, nullabilità, descrizione, chiave o geometria cambia la versione.
+- Per le collezioni con ciclo di vita, `schemaVersion` include anche la dichiarazione `lifecycle` (§5.1). Catalogo e schema espongono `stateField` e `states`. `fieldsSha256` continua a coprire i soli campi.
 - **Chiave:** in v1 è sempre `["id"]`, una stringa non vuota e stabile per oggetto.
 
 ### 4.3 `GET /collections/{c}/items`
@@ -73,7 +74,8 @@ Nel repository e nell'immagine non ci sono dati reali, indirizzi, domini o accou
 - `limit`: da 1 a 1000, predefinito 100;
 - `CURSOR`: `cursor`, un token opaco. Senza `cursor` la lettura parte dall'inizio della storia conservata. Per il primo caricamento vedi G9 e `ouf.delta-position.v1` §5;
 - `WATERMARK`: la prima pagina usa `changedSince`, una data RFC 3339, e `afterId`, facoltativo. Le pagine successive usano `cursor`;
-- `SNAPSHOT`: `page`, un token opaco.
+- `SNAPSHOT`: `page`, un token opaco;
+- `status`: filtro facoltativo sui codici di stato nativi, disponibile per le collezioni con ciclo di vita (§5.1).
 
 Parametri incoerenti con la modalità danno `400 INVALID_POSITION`.
 
@@ -156,7 +158,8 @@ Il dominio sta in un file JSON (`OUF_MOCK_DOMAIN_FILE`), con schema `ouf.vertica
   - `boolean`;
   - `date` con `from` e `to`, oppure `after` (un altro campo data) con `minDays` e `maxDays`;
   - `datetime` con `source` uguale a `CHANGED_AT` oppure `RANGE`;
-  - `point` e `polygon`, entro `geometry.bbox`.
+  - `point` e `polygon`, entro `geometry.bbox`;
+  - `lifecycle` per i campi di stato, presentazione e conclusione del §5.1.
 
   `varies` vale `OBJECT` (stabile per oggetto) oppure `REVISION` (cambia a ogni revisione). `nullPercent` è ammesso solo sui campi `nullable`.
 - **Valori deterministici:** ogni valore deriva da seme, collezione, `id`, campo d'origine e, con `REVISION`, dalla revisione. Lo stesso seme con gli stessi comandi ripete gli stessi oggetti.
@@ -164,6 +167,22 @@ Il dominio sta in un file JSON (`OUF_MOCK_DOMAIN_FILE`), con schema `ouf.vertica
 - **Rapporto con il journal:** il file **inizializza** un journal nuovo. Dopo, l'autorità è il journal. Se il file cambia:
   - `/admin/status` lo segnala con due impronte diverse;
   - per applicarlo serve `POST /admin/reset {"reloadDomain": true}`.
+
+### 5.1 Profilo SUAP
+
+[Il dominio fittizio SUAP](../examples/domain-suap.json) usa due collezioni, una per tipo di procedimento. La busta identifica il tipo in `collection` e lo schema applicabile in `schemaVersion`. L'`id` identifica la singola istanza nel tipo. `properties` contiene i riferimenti e i valori del procedimento con i nomi del gestionale. L'associazione con eventuali oggetti urbani compete a OUF.
+
+| Collezione | Campo di stato | Stati nativi (presentata, conclusa, riaperta) | Data di presentazione | Data di conclusione |
+|---|---|---|---|---|
+| `scia_vicinato` | `stato_pratica` | `RICEVUTA`, `EVASA`, `RIESAME` | `data_invio_scia` | `data_chiusura_scia` |
+| `aut_carburanti` | `esito_iter` | `ISTR`, `DEFIN`, `RIATT` | `data_domanda` | `data_definizione` |
+
+- In `GET /collections` e `GET /collections/{c}/schema`, `stateField` indica il campo in `properties` e `states` elenca i codici disponibili. La scelta degli stati da acquisire spetta al consumatore.
+- In `GET /collections/{c}/items?mode=SNAPSHOT&status=EVASA` si selezionano le SCIA concluse al taglio dello snapshot. `status` accetta uno o più codici nativi separati da virgola. Codici sconosciuti o un filtro su una collezione priva di stati danno `400 INVALID_POSITION`. Per leggere tutti gli stati si omette il filtro all'inizio.
+- Il delta filtrato include gli eventi che hanno uno stato selezionato prima o dopo la modifica. Una riapertura arriva quindi come `UPSERT` con il nuovo stato anche nel delta delle sole concluse. Il `DELETE` di una pratica nel perimetro compare nel delta e nello snapshot finché conservato. Il filtro si conserva in `page`, `resume.cursor` e `next`. Nelle richieste successive si può ometterlo o ripetere lo stesso insieme di stati.
+- `close` conclude una pratica presentata o riaperta. `update` produce una rettifica mantenendo stato e date amministrative, anche dopo la conclusione. `reopen` riapre una pratica conclusa e azzera la data di conclusione. Queste modifiche avanzano `revision` e `changedAt` sullo stesso `id`. Le date amministrative sono date civili UTC e la data di conclusione vale `null` finché la pratica è aperta. Una nuova chiusura imposta la data della nuova conclusione.
+- La dichiarazione facoltativa `lifecycle` associa `stateField`, `presentedField` e `closedField` a tre campi distinti con generatore `lifecycle`, rispettivamente `string` obbligatorio, `date` obbligatoria e `date` nullable. `initial`, `closed` e `reopened` dichiarano tre codici distinti. Il generatore automatico usa una parte delle operazioni `update` per chiudere o riaprire l'istanza estratta, secondo il suo stato corrente.
+- Il journal riserva gli identificativi già usati per ogni tipo anche dopo cancellazione, compattazione, riavvio e `reset`. Una creazione con un `id` già usato restituisce `409 TARGET_NOT_AVAILABLE`. La garanzia vale nella stessa directory dati con il relativo journal.
 
 ## 6. Amministrazione (solo banco di prova)
 Tutte le risposte portano `schemaVersion` (§3). Ogni comando che produce eventi restituisce anche:
@@ -176,7 +195,7 @@ I comandi sono atomici. Un lotto che non si può eseguire per intero fallisce co
 | Comando | Corpo | Effetto |
 |---|---|---|
 | `POST /admin/rate` | `{"collection"?, "count"?, "create"?, "update"?, "delete"?, "duplicate"?, "late"?, "maxLateness"?, "cycle"?}` | Modifica parziale della generazione di una collezione, o di tutte. `cycle` è globale, da `PT1S` in su |
-| `POST /admin/inject` | `{"collection", "kind", "id"?, "count"?, "lateness"?, "revision"?, "properties"?}` | `create`, `update`, `delete`, `duplicate`, `late`, `tombstone`, `conflict`, `hide` e `show`. Le opzioni sono descritte sotto. |
+| `POST /admin/inject` | `{"collection", "kind", "id"?, "count"?, "lateness"?, "revision"?, "properties"?}` | `create`, `update`, `delete`, `duplicate`, `late`, `tombstone`, `conflict`, `hide`, `show`, `close` e `reopen`. Le opzioni sono descritte sotto. |
 | `POST /admin/schema` | `{"collection", "action", "name"?, "newName"?, "type"?, "nullable"?, "description"?, "generator"?, "version"?}` | `action` vale `add`, `remove`, `rename`, `type`, `nullable`, `describe` oppure `revert`, che richiede una `version` già vista nella collezione. Vale **subito**, per le risposte e per gli eventi nuovi. Restituisce `previousSchemaVersion`, `schemaVersion` e `fieldsSha256` |
 | `POST /admin/outage` | `{"collection"?, "kind": "UNAVAILABLE\|RATE_LIMITED", "duration", "retryAfter"?}` | Guasto simulato sulle sole risorse di lettura. `duration` uguale a `PT0S` chiude subito. La generazione continua |
 | `POST /admin/clock` | `{"advance": "PT6H"}` | Sposta in avanti l'orologio del mock, mai indietro. Serve a provare retention e ritardi senza attese. Disponibile solo con `OUF_MOCK_CLOCK_CONTROL=enabled`, altrimenti `404` |
@@ -193,6 +212,8 @@ I comandi sono atomici. Un lotto che non si può eseguire per intero fallisce co
 
   Anche una cancellazione può precedere un aggiornamento in ritardo: il caso «tombstone prima dell'aggiornamento tardivo».
 
+`close` e `reopen` richiedono una collezione con ciclo di vita, un `id` esplicito e `count=1`. Se lo stato corrente impedisce la transizione, il comando restituisce `409 TARGET_NOT_AVAILABLE`.
+
 `revision`, `properties`, `tombstone`, `conflict`, `hide` e `show` richiedono `OUF_MOCK_V3_FIXTURES=enabled` nel mock.
 
 - `revision` è un intero JSON esatto da 1 a 9223372036854775807. Richiede un singolo `id` e `count=1`. Per un nuovo evento deve superare l’ultima revisione assegnata, comprese quelle in attesa. Per `duplicate` e `conflict` seleziona un arrivo conservato entro `maxLateness`. Senza `revision`, i due comandi scelgono la revisione corrente visibile.
@@ -206,7 +227,7 @@ I comandi sono atomici. Un lotto che non si può eseguire per intero fallisce co
 ```json
 {"schemaVersion": "…", "rows": [{
    "sequence": 123, "epoch": "<epoca corrente>", "recordedAt": "…", "collection": "edicole",
-   "origin": "GENERATED|INJECTED", "kind": "CREATE|UPDATE|DELETE|DUPLICATE|LATE_UPDATE",
+   "origin": "GENERATED|INJECTED", "kind": "CREATE|UPDATE|DELETE|DUPLICATE|LATE_UPDATE|CLOSE|REOPEN|TOMBSTONE|CONFLICT|SNAPSHOT_HIDE|SNAPSHOT_SHOW",
    "lateness": "PT3M|null", "deleteVisibility": "EXPLICIT|SNAPSHOT_ONLY|null",
    "emittedSchemaVersion": "…", "renderedSchemaVersion": "…",
    "item": {"id": "…", "revision": 7, "op": "UPSERT", "changedAt": "…", "properties": {}},

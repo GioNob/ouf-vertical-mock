@@ -64,6 +64,8 @@ func render(seed int64, r record, s schema) item {
 		switch g.Kind {
 		case "id":
 			v = r.ID
+		case "lifecycle":
+			v = s.Lifecycle.value(name, r)
 		case "choice":
 			v = g.Values[draw()%uint64(len(g.Values))]
 		case "template":

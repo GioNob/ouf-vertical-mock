@@ -54,6 +54,7 @@ type position struct {
 	Limit                   int
 	Since, At               time.Time
 	After, MaxLateness      string
+	Status                  string `json:",omitempty"`
 }
 
 var b64 = base64.RawURLEncoding
@@ -129,10 +130,12 @@ func (s *store) stateAt(name string, high int64) map[string]record {
 
 func (s *store) records(p position) []record {
 	c := s.Collections[p.Collection]
+	states := strings.Split(p.Status, ",")
 	var rows []record
 	if p.Mode == "SNAPSHOT" {
 		for _, e := range s.stateAt(p.Collection, p.High) {
-			if !e.SnapshotHidden && (e.Op != "DELETE" || (c.offersEvent(e) && e.Seq > p.Low)) {
+			if (p.Status == "" || slices.Contains(states, e.Status)) &&
+				!e.SnapshotHidden && (e.Op != "DELETE" || (c.offersEvent(e) && e.Seq > p.Low)) {
 				rows = append(rows, e)
 			}
 		}
@@ -142,6 +145,9 @@ func (s *store) records(p position) []record {
 				break
 			}
 			if e.Seq <= p.Low || e.Collection != p.Collection || !c.offersEvent(e) {
+				continue
+			}
+			if p.Status != "" && !slices.Contains(states, e.Status) && !slices.Contains(states, e.PreviousStatus) {
 				continue
 			}
 			if p.Mode == "WATERMARK" && (e.ChangedAt.Before(p.Since) || (e.ChangedAt.Equal(p.Since) && e.ID <= p.After)) {
@@ -199,21 +205,41 @@ func (s *store) items(name string, q url.Values) (envelope, *problem) {
 	if prob != nil {
 		return out, prob
 	}
+	hasPosition := q.Has(key)
 	for k, vs := range q {
-		if len(vs) != 1 || (k != "limit" && k != "mode" && k != key &&
-			!(mode == "WATERMARK" && !q.Has(key) && (k == "changedSince" || k == "afterId"))) {
+		if len(vs) != 1 || (k != "limit" && k != "mode" && k != key && k != "status" &&
+			!(mode == "WATERMARK" && !hasPosition && (k == "changedSince" || k == "afterId"))) {
 			return out, badPosition
 		}
 	}
 	p := position{Epoch: s.Epoch, Collection: name, Mode: mode, Low: s.Floor, High: s.head(), At: s.now(), MaxLateness: c.Rate.MaxLateness}
-	if q.Has(key) {
-		token := q.Get(key)
-		p, prob = s.decode(token, name, mode)
+	if hasPosition {
+		p, prob = s.decode(q.Get(key), name, mode)
 		if prob != nil {
 			return out, prob
 		}
+	}
+	if q.Has("status") {
+		if sc.Lifecycle == nil {
+			return out, badPosition
+		}
+		states := strings.Split(q.Get("status"), ",")
+		known := sc.Lifecycle.states()
+		for _, state := range states {
+			if !slices.Contains(known, state) {
+				return out, badPosition
+			}
+		}
+		slices.Sort(states)
+		status := strings.Join(slices.Compact(states), ",")
+		if hasPosition && status != p.Status {
+			return out, badPosition
+		}
+		p.Status = status
+	}
+	if hasPosition {
 		if p.Tail {
-			id := digest(token)
+			id := digest(q.Get(key))
 			if w, ok := s.Windows[id]; ok {
 				p.High, p.Limit = w.High, w.Limit
 			} else {
@@ -253,10 +279,14 @@ func (s *store) items(name string, q url.Values) (envelope, *problem) {
 		out.Items = append(out.Items, render(s.Seed, e, sc))
 	}
 	out.HasMore = end < len(rows)
-	tail := position{Collection: name, Mode: "CURSOR", Epoch: s.Epoch, At: p.At, Tail: true, Low: p.High, High: p.High, Poll: p.Poll + 1}
+	tail := position{Collection: name, Mode: "CURSOR", Epoch: s.Epoch, At: p.At, Tail: true, Low: p.High, High: p.High, Poll: p.Poll + 1, Status: p.Status}
 	if mode == "SNAPSHOT" {
 		complete := !out.HasMore
-		id := digest([]any{s.Epoch, name, p.High, p.At})
+		snapshot := []any{s.Epoch, name, p.High, p.At}
+		if p.Status != "" {
+			snapshot = append(snapshot, p.Status)
+		}
+		id := digest(snapshot)
 		out.SnapshotID, out.SnapshotComplete = &id, &complete
 		out.SnapshotAt = &p.At
 		if complete {
@@ -267,6 +297,9 @@ func (s *store) items(name string, q url.Values) (envelope, *problem) {
 			if slices.Contains(c.Definition.Delta.Modes, "WATERMARK") {
 				d, _ := duration(p.MaxLateness)
 				out.Resume.Watermark = map[string]string{"changedSince": p.At.Add(-d).Format(time.RFC3339Nano)}
+				if p.Status != "" {
+					out.Resume.Watermark["status"] = p.Status
+				}
 			}
 		}
 		if !complete || out.Resume.Cursor != "" || out.Resume.Watermark != nil {

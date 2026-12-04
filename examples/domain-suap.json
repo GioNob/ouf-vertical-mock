@@ -1,0 +1,54 @@
+{
+  "schema": "ouf.vertical-mock-domain.v1",
+  "collections": [
+    {
+      "collection": "scia_vicinato",
+      "title": "SCIA per apertura di un esercizio di vicinato (fittizia)",
+      "idPrefix": "SCIA-FITT-",
+      "delta": {"modes": ["SNAPSHOT", "CURSOR"], "defaultMode": "CURSOR", "deletions": "EXPLICIT"},
+      "generation": {"count": 12, "create": 25, "update": 70, "delete": 5, "duplicate": 5, "late": 5, "maxLateness": "PT2M"},
+      "lifecycle": {
+        "stateField": "stato_pratica", "presentedField": "data_invio_scia", "closedField": "data_chiusura_scia",
+        "initial": "RICEVUTA", "closed": "EVASA", "reopened": "RIESAME"
+      },
+      "fields": [
+        {"name": "id", "type": "string", "nullable": false, "description": "Numero interno della pratica SCIA", "generator": {"kind": "id"}},
+        {"name": "stato_pratica", "type": "string", "nullable": false, "description": "Stato della SCIA nella codifica dello sportello", "generator": {"kind": "lifecycle"}},
+        {"name": "data_invio_scia", "type": "date", "nullable": false, "description": "Data di presentazione della SCIA", "generator": {"kind": "lifecycle"}},
+        {"name": "data_chiusura_scia", "type": "date", "nullable": true, "description": "Data di chiusura dell'istruttoria corrente", "generator": {"kind": "lifecycle"}},
+        {"name": "settore_merceologico", "type": "string", "nullable": false, "description": "Codifica fittizia dello sportello, A per alimentare e N per non alimentare", "generator": {"kind": "choice", "values": ["A", "N"]}},
+        {"name": "superficie_vendita_mq", "type": "integer", "nullable": false, "description": "Superficie di vendita dichiarata, in metri quadrati", "generator": {"kind": "integer", "min": 20, "max": 150, "varies": "REVISION"}},
+        {"name": "aggiornamento_scia", "type": "datetime", "nullable": false, "description": "Istante dell'ultimo aggiornamento della scheda SCIA", "generator": {"kind": "datetime", "source": "CHANGED_AT"}},
+        {"name": "indirizzo_locale", "type": "string", "nullable": false, "description": "Ubicazione testuale fittizia del locale", "generator": {"kind": "template", "pattern": "Via Fittizia delle Vetrine {int:1..300}, Comune Immaginario"}},
+        {"name": "foglio_catastale", "type": "string", "nullable": false, "description": "Foglio fittizio dichiarato nella SCIA", "generator": {"kind": "template", "pattern": "FITT-F{int:1..90}"}},
+        {"name": "particella_catastale", "type": "string", "nullable": false, "description": "Particella fittizia dichiarata nella SCIA", "generator": {"kind": "template", "pattern": "FITT-P{int:1..999}"}},
+        {"name": "cf_impresa", "type": "string", "nullable": false, "description": "Codice fiscale fittizio dell'impresa dichiarante", "generator": {"kind": "template", "pattern": "FITT-CF-{int:100000..999999}"}},
+        {"name": "piva_dichiarante", "type": "string", "nullable": false, "description": "Partita IVA fittizia dell'impresa dichiarante", "generator": {"kind": "template", "pattern": "FITT-PIVA-{int:100000..999999}"}}
+      ]
+    },
+    {
+      "collection": "aut_carburanti",
+      "title": "Autorizzazione per impianto di distribuzione carburanti (fittizia)",
+      "idPrefix": "AUT-FITT-",
+      "delta": {"modes": ["SNAPSHOT", "CURSOR"], "defaultMode": "CURSOR", "deletions": "EXPLICIT"},
+      "generation": {"count": 8, "create": 25, "update": 70, "delete": 5, "duplicate": 5, "late": 5, "maxLateness": "PT2M"},
+      "lifecycle": {
+        "stateField": "esito_iter", "presentedField": "data_domanda", "closedField": "data_definizione",
+        "initial": "ISTR", "closed": "DEFIN", "reopened": "RIATT"
+      },
+      "fields": [
+        {"name": "id", "type": "string", "nullable": false, "description": "Numero interno dell'istanza di autorizzazione", "generator": {"kind": "id"}},
+        {"name": "esito_iter", "type": "string", "nullable": false, "description": "Stato dell'iter nel gestionale delle autorizzazioni", "generator": {"kind": "lifecycle"}},
+        {"name": "data_domanda", "type": "date", "nullable": false, "description": "Data di presentazione della domanda", "generator": {"kind": "lifecycle"}},
+        {"name": "data_definizione", "type": "date", "nullable": true, "description": "Data di definizione dell'iter corrente", "generator": {"kind": "lifecycle"}},
+        {"name": "codice_miscela", "type": "string", "nullable": false, "description": "Codifica fittizia del gestionale, BG per benzina e gasolio e BGM con aggiunta di metano", "generator": {"kind": "choice", "values": ["BG", "BGM"]}},
+        {"name": "numero_erogatori", "type": "integer", "nullable": false, "description": "Numero di erogatori indicati nella domanda", "generator": {"kind": "integer", "min": 1, "max": 12, "varies": "REVISION"}},
+        {"name": "ultima_variazione", "type": "datetime", "nullable": false, "description": "Istante dell'ultima variazione registrata nell'iter", "generator": {"kind": "datetime", "source": "CHANGED_AT"}},
+        {"name": "ubicazione_impianto", "type": "string", "nullable": false, "description": "Ubicazione testuale fittizia indicata nella domanda", "generator": {"kind": "template", "pattern": "Strada Fittizia dei Rifornimenti km {int:1..60}, Comune Immaginario"}},
+        {"name": "riferimento_mappale", "type": "string", "nullable": false, "description": "Riferimento catastale fittizio con foglio e mappale", "generator": {"kind": "template", "pattern": "FITT-F{int:1..90}/M{int:1..999}"}},
+        {"name": "cod_fisc_richiedente", "type": "string", "nullable": false, "description": "Codice fiscale fittizio dell'impresa richiedente", "generator": {"kind": "template", "pattern": "FITT-CF-{int:100000..999999}"}},
+        {"name": "partita_iva_gestore", "type": "string", "nullable": false, "description": "Partita IVA fittizia del gestore", "generator": {"kind": "template", "pattern": "FITT-PIVA-{int:100000..999999}"}}
+      ]
+    }
+  ]
+}

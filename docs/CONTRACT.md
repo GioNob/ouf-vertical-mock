@@ -193,6 +193,15 @@ Il dominio sta in un file JSON (`OUF_MOCK_DOMAIN_FILE`), con schema `ouf.vertica
 - La dichiarazione facoltativa `lifecycle` associa `stateField`, `presentedField` e `closedField` a tre campi distinti con generatore `lifecycle`, rispettivamente `string` obbligatorio, `date` obbligatoria e `date` nullable. `initial`, `closed` e `reopened` dichiarano tre codici distinti. Il generatore automatico usa una parte delle operazioni `update` per chiudere o riaprire l'istanza estratta, secondo il suo stato corrente.
 - Il journal riserva gli identificativi già usati per ogni tipo anche dopo cancellazione, compattazione, riavvio e `reset`. Una creazione con un `id` già usato restituisce `409 TARGET_NOT_AVAILABLE`. La garanzia vale nella stessa directory dati con il relativo journal.
 
+### 5.2 Scenario V5 a due fonti
+
+`seed-v5 <new-directory> <seed>` prepara offline i journal `suap/` e `tributi/` e scrive `expected-v5.json` nella directory padre, che non deve esistere. Dalla radice del repository il comando usa i due domini di esempio senza cambiare il profilo SUAP. Avviare le istanze su porte distinte (per esempio `8081` e `8082`), ciascuna con il proprio journal come `OUF_MOCK_DATA_DIR` e con il proprio `OUF_MOCK_DOMAIN_FILE` (`examples/domain-suap.json` e `examples/domain-tributi.json`). Usare il formato journal ordinario, con `OUF_MOCK_V3_FIXTURES=disabled`. Vedere i [comandi di avvio](../README.md#demo-v5-suap-e-tributi).
+
+- Lo snapshot di `scia_vicinato` contiene quattro pratiche `EVASA`; quello di `utenze_tari` contiene quattro posizioni. I riferimenti nativi condivisi sono foglio e particella/mappale, indirizzo e, dove concorde, P.IVA. Gli identificativi `SCIA-FITT-*` e `TARI-FITT-*` sono locali, non sono chiavi di correlazione. La collezione `aut_carburanti` resta vuota nello scenario.
+- `expected-v5.json` contiene `seed` (intero con segno a 64 bit) e `cases`. Ogni caso riporta `case`, `suapId`, `tributiIds`, `foglio` e `particella`. `solo_suap` non ha controparti, `concorde` ne ha una con la stessa P.IVA, `discordante` ne ha una con P.IVA diversa, `ambiguo` ne ha due con la stessa coppia catastale, lo stesso indirizzo e la stessa P.IVA. Il file è l'oracolo per il banco, non una risposta HTTP.
+- Nei payload di lettura non compaiono etichette dei casi, corrispondenze tra ID né identificativi OUF. Il registro amministrativo (§6.2) espone solo eventi e stato della singola fonte. Interpretare le evidenze, risolvere i fili aperti e unire i dati spetta al consumatore.
+- Nei journal iniziali la generazione periodica è ferma. Ripetere il comando su una directory nuova con lo stesso seme riproduce riferimenti, corrispondenze e valori sintetici iniziali, non timestamp, epoche o cursori. `reset` non rigenera lo scenario. Restano applicabili la retention ordinaria al delta e i normali comandi amministrativi.
+
 ## 6. Amministrazione (solo banco di prova)
 Tutte le risposte portano `schemaVersion` (§3). Ogni comando che produce eventi restituisce anche:
 - le righe del registro atteso (§6.2) generate dal comando;

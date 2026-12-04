@@ -14,8 +14,11 @@ import (
 )
 
 func run() error {
+	if len(os.Args) == 4 && os.Args[1] == "seed-v5" {
+		return seedV5(os.Args[2], os.Args[3], time.Now())
+	}
 	if len(os.Args) > 2 || (len(os.Args) == 2 && os.Args[1] != "serve") {
-		return fmt.Errorf("usage: ouf-vertical-mock serve")
+		return fmt.Errorf("usage: ouf-vertical-mock serve | seed-v5 <new-directory> <seed>")
 	}
 	c, err := loadConfig()
 	if err != nil {

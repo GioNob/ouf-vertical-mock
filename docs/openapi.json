@@ -1,0 +1,813 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "OUF Vertical Mock — Source API",
+    "version": "1.0.0",
+    "description": "Lettura di dati fittizi secondo ouf.vertical-source.v1 e sonde del processo. Per l'integrazione M2M esporre la fonte via TLS. Il mock verifica il bearer opaco di lettura. I token negli esempi sono segnaposto. Le risposte usano Cache-Control: no-store e i corpi JSON sono in UTF-8. Il server imposta 5 s per leggere le intestazioni, 8 s per leggere la richiesta, 8 s per scrivere la risposta e 60 s di inattività tra richieste. Le operazioni pubbliche accettano GET. Un metodo diverso riceve 405 senza corpo sulle sonde o, per una richiesta di lettura autenticata e altrimenti valida, 405 con codice METHOD_NOT_ALLOWED."
+  },
+  "externalDocs": {
+    "description": "Contratto HTTP del mock",
+    "url": "CONTRACT.md"
+  },
+  "security": [{ "readBearer": [] }],
+  "paths": {
+    "/collections": {
+      "get": {
+        "operationId": "listCollections",
+        "summary": "Elenca le collezioni",
+        "description": "Discovery delle modalità di lettura, delle impronte dello schema completo e dei limiti temporali per collezione. Il catalogo è ordinato per nome. Su questa risorsa il 429 si verifica per limitazione simulata globale.",
+        "responses": {
+          "200": {
+            "description": "Catalogo corrente. X-Schema-Version è il digest del catalogo.",
+            "headers": { "X-Schema-Version": { "$ref": "#/components/headers/SchemaVersion" } },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Catalog" },
+                "examples": {
+                  "suap": {
+                    "summary": "Catalogo del profilo SUAP fittizio",
+                    "value": {
+                      "schemaVersion": "80dfbc7953e59527ac7879cb5ac5b8e5926780d1f203df52262594ada3984ca8",
+                      "epoch": "0123456789abcdef0123456789abcdef",
+                      "collections": [
+                        {
+                          "collection": "aut_carburanti",
+                          "title": "Autorizzazione per impianto di distribuzione carburanti (fittizia)",
+                          "epoch": "0123456789abcdef0123456789abcdef",
+                          "schemaVersion": "ba6101dc4f31d98894c4378be92b27223137640a2bf387f2d155bbb8be6dfa95",
+                          "fieldsSha256": "aa12155f84c5745cef600de21ee194f6f21f091362a1bf7bf9a8691b90a9c2bb",
+                          "deltaModes": ["SNAPSHOT", "CURSOR"],
+                          "defaultMode": "CURSOR",
+                          "deletions": "EXPLICIT",
+                          "maxLateness": "PT2M",
+                          "retention": "P7D",
+                          "retainedFrom": null,
+                          "cycle": "PT1M",
+                          "stateField": "esito_iter",
+                          "states": ["ISTR", "DEFIN", "RIATT"]
+                        },
+                        {
+                          "collection": "scia_vicinato",
+                          "title": "SCIA per apertura di un esercizio di vicinato (fittizia)",
+                          "epoch": "0123456789abcdef0123456789abcdef",
+                          "schemaVersion": "b873a0957a898da3e04c588116370ee4d12f830ce758427eee8cadb11db37427",
+                          "fieldsSha256": "fea6fb2d60011edc85c54c147295e4759928775ef96ba37e1ffa7bb2078b7098",
+                          "deltaModes": ["SNAPSHOT", "CURSOR"],
+                          "defaultMode": "CURSOR",
+                          "deletions": "EXPLICIT",
+                          "maxLateness": "PT2M",
+                          "retention": "P7D",
+                          "retainedFrom": null,
+                          "cycle": "PT1M",
+                          "stateField": "stato_pratica",
+                          "states": ["RICEVUTA", "EVASA", "RIESAME"]
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/InvalidBody" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "503": { "$ref": "#/components/responses/SourceUnavailable" }
+        }
+      }
+    },
+    "/collections/{c}/schema": {
+      "get": {
+        "operationId": "getCollectionSchema",
+        "summary": "Legge lo schema corrente della collezione",
+        "description": "I campi sono ordinati per nome. Valutare schemaVersion prima di elaborare i dati e aggiornare lo schema quando l'impronta cambia. Il profilo SUAP fittizio scia_vicinato usa stato_pratica (RICEVUTA, EVASA, RIESAME) e settore_merceologico (A, N). aut_carburanti usa esito_iter (ISTR, DEFIN, RIATT) e codice_miscela (BG, BGM). Gli stati sono elencati nell'ordine presentata, conclusa, riaperta.",
+        "parameters": [{ "$ref": "#/components/parameters/Collection" }],
+        "responses": {
+          "200": {
+            "description": "Descrizione tecnica e impronte dello schema corrente.",
+            "headers": { "X-Schema-Version": { "$ref": "#/components/headers/SchemaVersion" } },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CollectionSchema" },
+                "examples": {
+                  "sciaVicinato": {
+                    "summary": "Schema iniziale della SCIA di vicinato",
+                    "value": {
+                      "collection": "scia_vicinato",
+                      "epoch": "0123456789abcdef0123456789abcdef",
+                      "schemaVersion": "b873a0957a898da3e04c588116370ee4d12f830ce758427eee8cadb11db37427",
+                      "fieldsSha256": "fea6fb2d60011edc85c54c147295e4759928775ef96ba37e1ffa7bb2078b7098",
+                      "fields": [
+                        {
+                          "name": "aggiornamento_scia",
+                          "type": "datetime",
+                          "nullable": false,
+                          "description": "Istante dell'ultimo aggiornamento della scheda SCIA"
+                        },
+                        {
+                          "name": "cf_impresa",
+                          "type": "string",
+                          "nullable": false,
+                          "description": "Codice fiscale fittizio dell'impresa dichiarante"
+                        },
+                        {"name":"data_chiusura_scia", "type":"date", "nullable":true, "description":"Data di chiusura dell'istruttoria corrente"},
+                        {"name":"data_invio_scia", "type":"date", "nullable":false, "description":"Data di presentazione della SCIA"},
+                        {"name":"foglio_catastale", "type":"string", "nullable":false, "description":"Foglio fittizio dichiarato nella SCIA"},
+                        {"name":"id", "type":"string", "nullable":false, "description":"Numero interno della pratica SCIA"},
+                        {"name":"indirizzo_locale", "type":"string", "nullable":false, "description":"Ubicazione testuale fittizia del locale"},
+                        {
+                          "name": "particella_catastale",
+                          "type": "string",
+                          "nullable": false,
+                          "description": "Particella fittizia dichiarata nella SCIA"
+                        },
+                        {
+                          "name": "piva_dichiarante",
+                          "type": "string",
+                          "nullable": false,
+                          "description": "Partita IVA fittizia dell'impresa dichiarante"
+                        },
+                        {
+                          "name": "settore_merceologico",
+                          "type": "string",
+                          "nullable": false,
+                          "description": "Codifica fittizia dello sportello, A per alimentare e N per non alimentare"
+                        },
+                        {
+                          "name": "stato_pratica",
+                          "type": "string",
+                          "nullable": false,
+                          "description": "Stato della SCIA nella codifica dello sportello"
+                        },
+                        {
+                          "name": "superficie_vendita_mq",
+                          "type": "integer",
+                          "nullable": false,
+                          "description": "Superficie di vendita dichiarata, in metri quadrati"
+                        }
+                      ],
+                      "key": ["id"],
+                      "geometry": null,
+                      "stateField": "stato_pratica",
+                      "states": ["RICEVUTA", "EVASA", "RIESAME"]
+                    }
+                  },
+                  "autCarburanti": {
+                    "summary": "Schema iniziale delle autorizzazioni carburanti",
+                    "value": {
+                      "collection": "aut_carburanti",
+                      "epoch": "0123456789abcdef0123456789abcdef",
+                      "schemaVersion": "ba6101dc4f31d98894c4378be92b27223137640a2bf387f2d155bbb8be6dfa95",
+                      "fieldsSha256": "aa12155f84c5745cef600de21ee194f6f21f091362a1bf7bf9a8691b90a9c2bb",
+                      "fields": [
+                        {
+                          "name": "cod_fisc_richiedente",
+                          "type": "string",
+                          "nullable": false,
+                          "description": "Codice fiscale fittizio dell'impresa richiedente"
+                        },
+                        {
+                          "name": "codice_miscela",
+                          "type": "string",
+                          "nullable": false,
+                          "description": "Codifica fittizia del gestionale, BG per benzina e gasolio e BGM con aggiunta di metano"
+                        },
+                        {"name":"data_definizione", "type":"date", "nullable":true, "description":"Data di definizione dell'iter corrente"},
+                        {"name":"data_domanda", "type":"date", "nullable":false, "description":"Data di presentazione della domanda"},
+                        {
+                          "name": "esito_iter",
+                          "type": "string",
+                          "nullable": false,
+                          "description": "Stato dell'iter nel gestionale delle autorizzazioni"
+                        },
+                        {"name":"id", "type":"string", "nullable":false, "description":"Numero interno dell'istanza di autorizzazione"},
+                        {
+                          "name": "numero_erogatori",
+                          "type": "integer",
+                          "nullable": false,
+                          "description": "Numero di erogatori indicati nella domanda"
+                        },
+                        {"name":"partita_iva_gestore", "type":"string", "nullable":false, "description":"Partita IVA fittizia del gestore"},
+                        {
+                          "name": "riferimento_mappale",
+                          "type": "string",
+                          "nullable": false,
+                          "description": "Riferimento catastale fittizio con foglio e mappale"
+                        },
+                        {
+                          "name": "ubicazione_impianto",
+                          "type": "string",
+                          "nullable": false,
+                          "description": "Ubicazione testuale fittizia indicata nella domanda"
+                        },
+                        {
+                          "name": "ultima_variazione",
+                          "type": "datetime",
+                          "nullable": false,
+                          "description": "Istante dell'ultima variazione registrata nell'iter"
+                        }
+                      ],
+                      "key": ["id"],
+                      "geometry": null,
+                      "stateField": "esito_iter",
+                      "states": ["ISTR", "DEFIN", "RIATT"]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/InvalidBody" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "404": { "$ref": "#/components/responses/UnknownCollection" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "503": { "$ref": "#/components/responses/SourceUnavailable" }
+        }
+      }
+    },
+    "/collections/{c}/items": {
+      "get": {
+        "operationId": "listCollectionItems",
+        "summary": "Legge uno snapshot o un delta paginato",
+        "description": "**SNAPSHOT** fissa all'avvio un taglio sulla sequenza di arrivo. Restituisce la massima revisione visibile per oggetto al taglio e i tombstone EXPLICIT ancora conservati. Su tutte le pagine snapshotAt e snapshotId restano uguali. L'ultima pagina espone resume per continuare la sincronizzazione.\n\n**CURSOR** legge per sequenza di arrivo. Il primo uso di una posizione di poll ne fissa e persiste il limite superiore e la dimensione di pagina. Le riletture mantengono gli stessi eventi e lo stesso ordinamento finché la posizione è conservata. L'ultima pagina espone in next la posizione del poll successivo.\n\n**WATERMARK** seleziona gli eventi visibili con coppia (changedAt, id) strettamente maggiore di (changedSince, afterId). In assenza di afterId include tutti gli id all'istante indicato. L'ultima pagina ha next uguale a null. Per il poll successivo calcolare la soglia temporale con il margine maxLateness e deduplicare gli eventi.\n\nIn ogni modalità gli item sono ordinati per changedAt, id, revision e infine sequenza di arrivo. Anche gli eventi storici sono resi con lo schema corrente. Un UPSERT contiene il record risultante, eventualmente proiettato. Un DELETE contiene i soli metadati tecnici. I parametri elencati accettano una sola occorrenza per richiesta.",
+        "parameters": [
+          { "$ref": "#/components/parameters/Collection" },
+          {
+            "name": "mode", "in": "query",
+            "description": "Se omesso usa defaultMode dal catalogo. È ammessa solo una modalità offerta dalla collezione.",
+            "schema": { "$ref": "#/components/schemas/Mode" }
+          },
+          {
+            "name": "limit", "in": "query",
+            "description": "Numero massimo di item. Senza token vale 100 se omesso. Nelle continuazioni si eredita il limite fissato dalla posizione oppure si ripete lo stesso valore. Al primo uso di un cursore di poll o di ripresa si può scegliere il limite (100 se omesso).",
+            "schema": { "type": "integer", "minimum": 1, "maximum": 1000, "default": 100 }
+          },
+          {
+            "name": "cursor", "in": "query",
+            "description": "Token opaco e firmato, specifico per collezione e modalità. In CURSOR usare next o resume.cursor. Senza cursor il delta parte dall'inizio della storia conservata. In WATERMARK usare next per continuare la paginazione al posto di changedSince e afterId.",
+            "schema": { "$ref": "#/components/schemas/Token" }
+          },
+          {
+            "name": "changedSince", "in": "query",
+            "description": "Timestamp RFC 3339 richiesto all'avvio di una lettura WATERMARK senza cursor. Una soglia precedente a retainedFrom comporta 410 CURSOR_EXPIRED.",
+            "schema": { "type": "string", "format": "date-time" },
+            "example": "2026-11-24T08:00:00Z"
+          },
+          {
+            "name": "afterId", "in": "query",
+            "description": "Discriminante opzionale alla stessa data di changedSince, ammesso solo nella prima pagina di WATERMARK.",
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "page", "in": "query",
+            "description": "Token opaco e firmato per una continuazione SNAPSHOT. Copiare next dalla pagina precedente. Ometterlo per fissare un nuovo taglio.",
+            "schema": { "$ref": "#/components/schemas/Token" }
+          },
+          {
+            "name": "fields", "in": "query", "style": "form", "explode": false,
+            "description": "Nomi esatti dei campi, separati da virgola e senza spazi. Ordine e duplicati sono irrilevanti. All'avvio, omettere per ottenere tutte le proprietà, incluso properties.id. Con un token il filtro si eredita o si ripete con lo stesso insieme. Un campo vuoto, sconosciuto o rimosso dallo schema corrente causa INVALID_FIELDS anche se ereditato. Un insieme valido diverso da quello del token causa INVALID_POSITION. Ripetere la selezione con ogni nuovo poll WATERMARK.",
+            "schema": { "type": "array", "minItems": 1, "items": { "$ref": "#/components/schemas/FieldName" } },
+            "example": ["stato_pratica", "data_invio_scia", "data_chiusura_scia", "superficie_vendita_mq"]
+          },
+          {
+            "name": "status", "in": "query", "style": "form", "explode": false,
+            "description": "Codici esatti separati da virgola, ammessi solo se lo schema dichiara states. Ordine e duplicati sono irrilevanti. Omettere all'avvio per leggere tutti gli stati. Lo snapshot seleziona lo stato al taglio. Il delta include cambiamenti con stato selezionato prima o dopo la modifica, comprese le riaperture che escono dal perimetro. Il filtro si eredita dal token oppure si ripete con lo stesso insieme. Ripeterlo con ogni nuovo poll WATERMARK.",
+            "schema": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+            "examples": {
+              "sciaConcluse": { "value": ["EVASA"] },
+              "autorizzazioniConcluse": { "value": ["DEFIN"] }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Pagina di record o eventi resa con lo schema corrente.",
+            "headers": { "X-Schema-Version": { "$ref": "#/components/headers/SchemaVersion" } },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Items" },
+                "examples": {
+                  "sciaSnapshot": {
+                    "summary": "SCIA di vicinato concluse con proiezione e tombstone",
+                    "description": "GET /collections/scia_vicinato/items?mode=SNAPSHOT&status=EVASA&fields=stato_pratica,data_invio_scia,data_chiusura_scia,superficie_vendita_mq",
+                    "value": {
+                      "collection": "scia_vicinato",
+                      "schemaVersion": "b873a0957a898da3e04c588116370ee4d12f830ce758427eee8cadb11db37427",
+                      "fieldsSha256": "fea6fb2d60011edc85c54c147295e4759928775ef96ba37e1ffa7bb2078b7098",
+                      "epoch": "0123456789abcdef0123456789abcdef",
+                      "mode": "SNAPSHOT",
+                      "items": [
+                        {
+                          "id": "SCIA-FITT-000042",
+                          "revision": 2,
+                          "op": "UPSERT",
+                          "changedAt": "2026-11-24T08:05:00Z",
+                          "properties": {
+                            "stato_pratica": "EVASA",
+                            "data_invio_scia": "2026-11-24",
+                            "data_chiusura_scia": "2026-11-24",
+                            "superficie_vendita_mq": 42
+                          }
+                        },
+                        {"id":"SCIA-FITT-000019", "revision":3, "op":"DELETE", "changedAt":"2026-11-24T08:07:00Z"}
+                      ],
+                      "next": null,
+                      "hasMore": false,
+                      "snapshotComplete": true,
+                      "snapshotId": "005910920d4ed671838f0972a77114785e6deeeea29a01329f13d49f4e6ba153",
+                      "snapshotAt": "2026-11-24T08:10:00Z",
+                      "resume": {"cursor":"<ripresa-scia>", "snapshotAt":"2026-11-24T08:10:00Z"},
+                      "positionExpiresAt": null
+                    }
+                  },
+                  "sciaDelta": {
+                    "summary": "Chiusura, rettifica, riapertura e cancellazione nel delta SCIA",
+                    "description": "GET /collections/scia_vicinato/items?mode=CURSOR&cursor=<ripresa-scia>. La pratica 000007 entra in EVASA, viene rettificata e poi esce dal filtro quando passa a RIESAME. La pratica 000042 era nel perimetro e viene cancellata. Il token conserva stato e proiezione.",
+                    "value": {
+                      "collection": "scia_vicinato",
+                      "schemaVersion": "b873a0957a898da3e04c588116370ee4d12f830ce758427eee8cadb11db37427",
+                      "fieldsSha256": "fea6fb2d60011edc85c54c147295e4759928775ef96ba37e1ffa7bb2078b7098",
+                      "epoch": "0123456789abcdef0123456789abcdef",
+                      "mode": "CURSOR",
+                      "items": [
+                        {
+                          "id": "SCIA-FITT-000007",
+                          "revision": 2,
+                          "op": "UPSERT",
+                          "changedAt": "2026-11-24T08:12:00Z",
+                          "properties": {
+                            "stato_pratica": "EVASA",
+                            "data_invio_scia": "2026-11-24",
+                            "data_chiusura_scia": "2026-11-24",
+                            "superficie_vendita_mq": 74
+                          }
+                        },
+                        {
+                          "id": "SCIA-FITT-000007",
+                          "revision": 3,
+                          "op": "UPSERT",
+                          "changedAt": "2026-11-24T08:13:00Z",
+                          "properties": {
+                            "stato_pratica": "EVASA",
+                            "data_invio_scia": "2026-11-24",
+                            "data_chiusura_scia": "2026-11-24",
+                            "superficie_vendita_mq": 81
+                          }
+                        },
+                        {
+                          "id": "SCIA-FITT-000007",
+                          "revision": 4,
+                          "op": "UPSERT",
+                          "changedAt": "2026-11-24T08:14:00Z",
+                          "properties": {"stato_pratica":"RIESAME", "data_invio_scia":"2026-11-24", "data_chiusura_scia":null, "superficie_vendita_mq":81}
+                        },
+                        {"id":"SCIA-FITT-000042", "revision":3, "op":"DELETE", "changedAt":"2026-11-24T08:15:00Z"}
+                      ],
+                      "next": "<poll-scia-successivo>",
+                      "hasMore": false,
+                      "snapshotComplete": null,
+                      "snapshotId": null,
+                      "resume": null,
+                      "positionExpiresAt": null
+                    }
+                  },
+                  "carburantiSnapshot": {
+                    "summary": "Autorizzazioni carburanti definite",
+                    "description": "GET /collections/aut_carburanti/items?mode=SNAPSHOT&status=DEFIN&fields=esito_iter,data_domanda,data_definizione,numero_erogatori",
+                    "value": {
+                      "collection": "aut_carburanti",
+                      "schemaVersion": "ba6101dc4f31d98894c4378be92b27223137640a2bf387f2d155bbb8be6dfa95",
+                      "fieldsSha256": "aa12155f84c5745cef600de21ee194f6f21f091362a1bf7bf9a8691b90a9c2bb",
+                      "epoch": "0123456789abcdef0123456789abcdef",
+                      "mode": "SNAPSHOT",
+                      "items": [
+                        {
+                          "id": "AUT-FITT-000003",
+                          "revision": 2,
+                          "op": "UPSERT",
+                          "changedAt": "2026-11-24T08:06:00Z",
+                          "properties": {"esito_iter":"DEFIN", "data_domanda":"2026-11-24", "data_definizione":"2026-11-24", "numero_erogatori":4}
+                        }
+                      ],
+                      "next": null,
+                      "hasMore": false,
+                      "snapshotComplete": true,
+                      "snapshotId": "f168bff9190e491da9d3450a8a320ad7a6cca6031c111fa4340652f653a886c9",
+                      "snapshotAt": "2026-11-24T08:10:00Z",
+                      "resume": {"cursor":"<ripresa-carburanti>", "snapshotAt":"2026-11-24T08:10:00Z"},
+                      "positionExpiresAt": null
+                    }
+                  },
+                  "carburantiDelta": {
+                    "summary": "Chiusura, rettifica, riapertura e cancellazione nel delta carburanti",
+                    "description": "GET /collections/aut_carburanti/items?mode=CURSOR&cursor=<ripresa-carburanti>. La pratica 000011 passa a DEFIN, viene rettificata e poi riaperta con RIATT e data_definizione null. La pratica 000003 viene cancellata.",
+                    "value": {
+                      "collection": "aut_carburanti",
+                      "schemaVersion": "ba6101dc4f31d98894c4378be92b27223137640a2bf387f2d155bbb8be6dfa95",
+                      "fieldsSha256": "aa12155f84c5745cef600de21ee194f6f21f091362a1bf7bf9a8691b90a9c2bb",
+                      "epoch": "0123456789abcdef0123456789abcdef",
+                      "mode": "CURSOR",
+                      "items": [
+                        {
+                          "id": "AUT-FITT-000011",
+                          "revision": 2,
+                          "op": "UPSERT",
+                          "changedAt": "2026-11-24T08:16:00Z",
+                          "properties": {"esito_iter":"DEFIN", "data_domanda":"2026-11-24", "data_definizione":"2026-11-24", "numero_erogatori":5}
+                        },
+                        {
+                          "id": "AUT-FITT-000011",
+                          "revision": 3,
+                          "op": "UPSERT",
+                          "changedAt": "2026-11-24T08:17:00Z",
+                          "properties": {"esito_iter":"DEFIN", "data_domanda":"2026-11-24", "data_definizione":"2026-11-24", "numero_erogatori":6}
+                        },
+                        {
+                          "id": "AUT-FITT-000011",
+                          "revision": 4,
+                          "op": "UPSERT",
+                          "changedAt": "2026-11-24T08:18:00Z",
+                          "properties": {"esito_iter":"RIATT", "data_domanda":"2026-11-24", "data_definizione":null, "numero_erogatori":6}
+                        },
+                        {"id":"AUT-FITT-000003", "revision":3, "op":"DELETE", "changedAt":"2026-11-24T08:19:00Z"}
+                      ],
+                      "next": "<poll-carburanti-successivo>",
+                      "hasMore": false,
+                      "snapshotComplete": null,
+                      "snapshotId": null,
+                      "resume": null,
+                      "positionExpiresAt": null
+                    }
+                  },
+                  "cantieriWatermark": {
+                    "summary": "Ultima pagina di un delta WATERMARK dei cantieri",
+                    "description": "GET /collections/cantieri/items?mode=WATERMARK&changedSince=2026-11-24T08:00:00Z&fields=id. Il prossimo poll usa una nuova soglia temporale e riporta fields=id.",
+                    "value": {
+                      "collection": "cantieri",
+                      "schemaVersion": "6b91aff2d79aee8073f6e2b509ad9aec6fcf4fa118ee5d16271774758f856f0d",
+                      "fieldsSha256": "eb96655f0fdb4445608dc1a7cb12854bdf39d3e9769eea39046d6be647bb1bc4",
+                      "epoch": "0123456789abcdef0123456789abcdef",
+                      "mode": "WATERMARK",
+                      "items": [{"id":"C-000001", "revision":2, "op":"UPSERT", "changedAt":"2026-11-24T08:05:00Z", "properties":{"id":"C-000001"}}],
+                      "next": null,
+                      "hasMore": false,
+                      "snapshotComplete": null,
+                      "snapshotId": null,
+                      "resume": null,
+                      "positionExpiresAt": null
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_BODY per errore di lettura del corpo o corpo oltre 32 KiB. INVALID_LIMIT per un limite non intero o fuori intervallo. INVALID_MODE per una modalità sconosciuta. MODE_NOT_OFFERED per una modalità valida e indisponibile per la collezione. INVALID_FIELDS per nomi di proiezione non validi. INVALID_POSITION per parametri sconosciuti, duplicati o incompatibili, query malformata, filtro di stato non valido, token alterato o incompatibile con la richiesta.",
+            "headers": { "X-Schema-Version": { "$ref": "#/components/headers/SchemaVersion" } },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error",
+                  "properties": { "code": { "enum": ["INVALID_BODY", "INVALID_LIMIT", "INVALID_MODE", "MODE_NOT_OFFERED", "INVALID_FIELDS", "INVALID_POSITION"] } }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "404": { "$ref": "#/components/responses/UnknownCollection" },
+          "410": {
+            "description": "Riprendere con un nuovo bootstrap dopo la perdita della posizione. RETENTION indica compattazione della storia necessaria. EPOCH_CHANGED indica che il token appartiene a un'epoca precedente. Il corpo espone sempre l'epoca corrente.",
+            "headers": { "X-Schema-Version": { "$ref": "#/components/headers/SchemaVersion" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CursorExpired" } } }
+          },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": {
+            "description": "Errore interno nella serializzazione della risposta.",
+            "headers": { "X-Schema-Version": { "$ref": "#/components/headers/SchemaVersion" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EncodingError" } } }
+          },
+          "503": { "$ref": "#/components/responses/SourceUnavailable" }
+        }
+      }
+    },
+    "/health/live": {
+      "get": {
+        "operationId": "checkLiveness",
+        "summary": "Verifica che il processo risponda",
+        "security": [],
+        "responses": { "204": { "description": "Processo attivo. Corpo vuoto." } }
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "operationId": "checkReadiness",
+        "summary": "Verifica che il journal sia disponibile",
+        "description": "La sonda riguarda il processo ed è indipendente dai guasti simulati della lettura.",
+        "security": [],
+        "responses": {
+          "204": { "description": "Journal caricato e scrivibile. Corpo vuoto." },
+          "503": { "description": "Journal non disponibile. Corpo vuoto." }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "readBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Bearer M2M opaco assegnato alla lettura. Fornire Authorization: Bearer <token-di-lettura>."
+      }
+    },
+    "parameters": {
+      "Collection": {
+        "name": "c", "in": "path", "required": true,
+        "description": "Nome della collezione esposto nel catalogo.",
+        "schema": { "$ref": "#/components/schemas/CollectionName" },
+        "examples": {
+          "scia": { "value": "scia_vicinato" },
+          "carburanti": { "value": "aut_carburanti" },
+          "edicole": { "value": "edicole" }
+        }
+      }
+    },
+    "headers": {
+      "SchemaVersion": {
+        "description": "Valore di schemaVersion nel corpo. È l'impronta corrente della collezione, oppure il digest del catalogo per il catalogo o una collezione sconosciuta.",
+        "required": true,
+        "schema": { "$ref": "#/components/schemas/Digest" }
+      },
+      "RetryAfter": {
+        "description": "Tempo minimo di attesa in secondi interi, arrotondato per eccesso per gli intervalli del mock.",
+        "schema": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "responses": {
+      "InvalidBody": {
+        "description": "Errore di lettura del corpo o corpo oltre 32 KiB. Le richieste di lettura vanno inviate senza corpo.",
+        "headers": { "X-Schema-Version": { "$ref": "#/components/headers/SchemaVersion" } },
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error", "properties": { "code": { "enum": ["INVALID_BODY"] } } } } }
+      },
+      "Unauthenticated": {
+        "description": "Bearer di lettura assente o non valido.",
+        "headers": {
+          "WWW-Authenticate": { "required": true, "schema": { "type": "string", "const": "Bearer" } }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object", "required": ["code"], "additionalProperties": false,
+              "properties": { "code": { "enum": ["UNAUTHENTICATED"] } }
+            }
+          }
+        }
+      },
+      "UnknownCollection": {
+        "description": "Collezione sconosciuta. Il corpo e l'intestazione riportano il digest del catalogo.",
+        "headers": { "X-Schema-Version": { "$ref": "#/components/headers/SchemaVersion" } },
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error", "properties": { "code": { "enum": ["UNKNOWN_COLLECTION"] } } } } }
+      },
+      "RateLimited": {
+        "description": "Intervallo minimo fra letture riuscite di schema o items della stessa collezione (OUF_MOCK_READ_MIN_INTERVAL, predefinito PT0S), oppure limitazione simulata. Conservare la posizione e riprovare dopo Retry-After.",
+        "headers": {
+          "X-Schema-Version": { "$ref": "#/components/headers/SchemaVersion" },
+          "Retry-After": {
+            "description": "Tempo minimo di attesa in secondi interi.",
+            "required": true,
+            "schema": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error", "properties": { "code": { "enum": ["RATE_LIMITED"] } } } } }
+      },
+      "SourceUnavailable": {
+        "description": "Fonte temporaneamente indisponibile per un guasto simulato o un errore del journal. Conservare la posizione e riprovare con backoff rispettando Retry-After, se presente.",
+        "headers": {
+          "X-Schema-Version": { "$ref": "#/components/headers/SchemaVersion" },
+          "Retry-After": { "$ref": "#/components/headers/RetryAfter" }
+        },
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error", "properties": { "code": { "enum": ["SOURCE_UNAVAILABLE"] } } } } }
+      }
+    },
+    "schemas": {
+      "CollectionName": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,62}$" },
+      "FieldName": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$" },
+      "Digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+      "Epoch": {
+        "type": "string", "pattern": "^[0-9a-f]{32}$",
+        "description": "Identifica la storia del journal. È comune alle collezioni dell'istanza, persiste al riavvio e cambia al reset."
+      },
+      "Token": { "type": "string", "minLength": 1, "examples": ["<posizione-opaca>"] },
+      "Instant": { "type": "string", "format": "date-time", "pattern": "Z$" },
+      "Duration": {
+        "type": "string", "pattern": "^P(?!$)([0-9]+D)?(T(?=[0-9])([0-9]+H)?([0-9]+M)?([0-9]+(\\.[0-9]{1,9})?S)?)?$",
+        "description": "Durata ISO 8601 espressa in giorni, ore, minuti e secondi, anche frazionari."
+      },
+      "Mode": { "type": "string", "enum": ["CURSOR", "WATERMARK", "SNAPSHOT"] },
+      "NativeStates": {
+        "type": "array", "minItems": 3, "maxItems": 3, "uniqueItems": true,
+        "items": { "type": "string", "minLength": 1 },
+        "description": "Stati nativi di presentazione, conclusione e riapertura, in quest'ordine."
+      },
+      "FieldsDigest": {
+        "$ref": "#/components/schemas/Digest",
+        "description": "SHA-256 del JSON canonico RFC 8785 dell'array fields completo, ordinato per nome."
+      },
+      "CollectionVersion": {
+        "$ref": "#/components/schemas/Digest",
+        "description": "SHA-256 del JSON canonico RFC 8785 di [fields ordinati, key, geometry], con la dichiarazione lifecycle in coda se presente. Identifica lo schema completo anche se gli item sono proiettati."
+      },
+      "Catalog": {
+        "type": "object",
+        "required": ["schemaVersion", "epoch", "collections"],
+        "properties": {
+          "schemaVersion": {
+            "$ref": "#/components/schemas/Digest",
+            "description": "SHA-256 del JSON canonico RFC 8785 delle coppie [collection, schemaVersion] ordinate per nome."
+          },
+          "epoch": { "$ref": "#/components/schemas/Epoch" },
+          "collections": { "type": "array", "minItems": 1, "items": { "$ref": "#/components/schemas/CollectionEntry" } }
+        }
+      },
+      "CollectionEntry": {
+        "type": "object",
+        "required": ["collection", "title", "epoch", "schemaVersion", "fieldsSha256", "deltaModes", "defaultMode", "deletions", "maxLateness", "retention", "retainedFrom", "cycle"],
+        "dependentRequired": { "stateField": ["states"], "states": ["stateField"] },
+        "properties": {
+          "collection": { "$ref": "#/components/schemas/CollectionName" },
+          "title": { "type": "string" },
+          "epoch": { "$ref": "#/components/schemas/Epoch" },
+          "schemaVersion": { "$ref": "#/components/schemas/CollectionVersion" },
+          "fieldsSha256": { "$ref": "#/components/schemas/FieldsDigest" },
+          "deltaModes": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/components/schemas/Mode" } },
+          "defaultMode": { "$ref": "#/components/schemas/Mode" },
+          "deletions": {
+            "type": "string", "enum": ["EXPLICIT", "SNAPSHOT_ABSENCE"],
+            "description": "EXPLICIT consegna gli eventi DELETE nei delta e i tombstone conservati negli snapshot. SNAPSHOT_ABSENCE segnala la cancellazione con la scomparsa dell'oggetto dallo snapshot."
+          },
+          "maxLateness": { "$ref": "#/components/schemas/Duration", "description": "Massimo ritardo dichiarato di visibilità rispetto a changedAt." },
+          "retention": { "$ref": "#/components/schemas/Duration", "description": "Durata di conservazione dalla visibilità nel journal. Predefinito P7D." },
+          "retainedFrom": {
+            "anyOf": [{ "$ref": "#/components/schemas/Instant" }, { "type": "null" }],
+            "description": "Limite inferiore per una lettura completa a watermark. Vale null finché la compattazione non ha rimosso eventi rilevanti per il delta."
+          },
+          "cycle": { "$ref": "#/components/schemas/Duration", "description": "Intervallo di generazione del mock." },
+          "stateField": { "$ref": "#/components/schemas/FieldName" },
+          "states": { "$ref": "#/components/schemas/NativeStates" }
+        }
+      },
+      "CollectionSchema": {
+        "type": "object",
+        "required": ["collection", "epoch", "schemaVersion", "fieldsSha256", "fields", "key", "geometry"],
+        "dependentRequired": { "stateField": ["states"], "states": ["stateField"] },
+        "properties": {
+          "collection": { "$ref": "#/components/schemas/CollectionName" },
+          "epoch": { "$ref": "#/components/schemas/Epoch" },
+          "schemaVersion": { "$ref": "#/components/schemas/CollectionVersion" },
+          "fieldsSha256": { "$ref": "#/components/schemas/FieldsDigest" },
+          "fields": { "type": "array", "minItems": 1, "items": { "$ref": "#/components/schemas/Field" } },
+          "key": { "type": "array", "const": ["id"] },
+          "geometry": {
+            "type": ["object", "null"],
+            "description": "Campo GeoJSON, tipo e sistema di riferimento. Vale null se la collezione è priva di geometria.",
+            "required": ["field", "type", "crs"],
+            "properties": {
+              "field": { "$ref": "#/components/schemas/FieldName" },
+              "type": { "enum": ["Point", "Polygon"] },
+              "crs": { "type": "string", "pattern": "^EPSG:[1-9][0-9]*$", "examples": ["EPSG:4326"] }
+            }
+          },
+          "stateField": { "$ref": "#/components/schemas/FieldName" },
+          "states": { "$ref": "#/components/schemas/NativeStates" }
+        }
+      },
+      "Field": {
+        "type": "object", "additionalProperties": false,
+        "required": ["name", "type", "nullable", "description"],
+        "properties": {
+          "name": { "$ref": "#/components/schemas/FieldName" },
+          "type": { "enum": ["string", "integer", "decimal", "boolean", "date", "datetime", "geometry"] },
+          "nullable": { "type": "boolean" },
+          "description": { "type": "string" }
+        }
+      },
+      "Item": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "revision", "op", "changedAt"],
+        "properties": {
+          "id": {
+            "type": "string", "minLength": 1,
+            "description": "Chiave stabile nella collezione e nell'epoca. Il journal delle collezioni con ciclo di vita riserva gli identificativi già usati anche dopo cancellazione, compattazione, riavvio e reset."
+          },
+          "revision": { "type": "integer", "format": "int64", "minimum": 1 },
+          "op": { "enum": ["UPSERT", "DELETE"] },
+          "changedAt": { "$ref": "#/components/schemas/Instant", "description": "Tempo dell'evento, potenzialmente anteriore a quello della sua visibilità. Le date amministrative nelle proprietà sono date civili UTC." },
+          "properties": {
+            "type": "object",
+            "description": "Valori nativi previsti da /collections/{c}/schema per i campi selezionati. date e datetime sono stringhe, geometry è GeoJSON. I campi nullable possono valere null."
+          }
+        },
+        "if": { "properties": { "op": { "const": "UPSERT" } } },
+        "then": { "required": ["properties"] },
+        "else": { "not": { "required": ["properties"] } }
+      },
+      "Items": {
+        "type": "object",
+        "required": ["collection", "epoch", "schemaVersion", "fieldsSha256", "mode", "items", "next", "hasMore", "snapshotComplete", "snapshotId", "resume", "positionExpiresAt"],
+        "properties": {
+          "collection": { "$ref": "#/components/schemas/CollectionName" },
+          "epoch": { "$ref": "#/components/schemas/Epoch" },
+          "schemaVersion": { "$ref": "#/components/schemas/CollectionVersion" },
+          "fieldsSha256": { "$ref": "#/components/schemas/FieldsDigest" },
+          "mode": { "$ref": "#/components/schemas/Mode" },
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/Item" } },
+          "next": {
+            "anyOf": [{ "$ref": "#/components/schemas/Token" }, { "type": "null" }],
+            "description": "Token di continuazione se hasMore è true. Sull'ultima pagina vale null per SNAPSHOT e WATERMARK. In CURSOR contiene sempre un token, anche per il poll successivo."
+          },
+          "hasMore": { "type": "boolean", "description": "Segnala altre pagine nella lettura corrente." },
+          "snapshotComplete": { "type": ["boolean", "null"], "description": "True solo sull'ultima pagina di SNAPSHOT, false sulle altre pagine dello snapshot e null nei delta." },
+          "snapshotId": {
+            "anyOf": [{ "$ref": "#/components/schemas/Digest" }, { "type": "null" }],
+            "description": "Identifica il taglio, il filtro e la proiezione dello snapshot. Vale null nei delta."
+          },
+          "snapshotAt": { "$ref": "#/components/schemas/Instant", "description": "Istante in cui è stato fissato il taglio. Presente in ogni pagina di SNAPSHOT." },
+          "resume": {
+            "anyOf": [{ "$ref": "#/components/schemas/Resume" }, { "type": "null" }],
+            "description": "Coordinate di ripresa sull'ultima pagina di SNAPSHOT. Vale null nelle altre pagine e nei delta."
+          },
+          "positionExpiresAt": {
+            "anyOf": [{ "$ref": "#/components/schemas/Instant" }, { "type": "null" }],
+            "description": "Scadenza nota della completezza di next o resume, calcolata dall'arrivo necessario più vecchio più retention. Nello snapshot conta anche la scadenza dei tombstone ancora da leggere. Vale null in assenza di una scadenza nota."
+          }
+        },
+        "allOf": [
+          {
+            "if": { "properties": { "mode": { "const": "SNAPSHOT" } } },
+            "then": {
+              "required": ["snapshotAt"],
+              "properties": { "snapshotId": { "$ref": "#/components/schemas/Digest" } },
+              "if": { "properties": { "hasMore": { "const": true } } },
+              "then": { "properties": { "snapshotComplete": { "const": false }, "resume": { "type": "null" } } },
+              "else": { "properties": { "snapshotComplete": { "const": true }, "resume": { "$ref": "#/components/schemas/Resume" } } }
+            },
+            "else": {
+              "not": { "required": ["snapshotAt"] },
+              "properties": { "snapshotComplete": { "type": "null" }, "snapshotId": { "type": "null" }, "resume": { "type": "null" } }
+            }
+          },
+          {
+            "if": { "anyOf": [{ "properties": { "mode": { "const": "CURSOR" } } }, { "properties": { "hasMore": { "const": true } } }] },
+            "then": { "properties": { "next": { "$ref": "#/components/schemas/Token" } } },
+            "else": { "properties": { "next": { "type": "null" } } }
+          }
+        ]
+      },
+      "Resume": {
+        "type": "object", "required": ["snapshotAt"], "additionalProperties": false,
+        "description": "Contiene le coordinate delle modalità a delta offerte dalla collezione. Per una collezione solo SNAPSHOT contiene soltanto snapshotAt.",
+        "properties": {
+          "snapshotAt": { "$ref": "#/components/schemas/Instant", "description": "È uguale a snapshotAt nella busta dello snapshot." },
+          "cursor": { "$ref": "#/components/schemas/Token", "description": "Riprende esattamente agli arrivi successivi al taglio e conserva la selezione." },
+          "watermark": {
+            "type": "object", "required": ["changedSince"], "additionalProperties": false,
+            "description": "Ripresa con sovrapposizione. Il consumatore deduplica gli eventi già coperti dallo snapshot.",
+            "properties": {
+              "changedSince": { "$ref": "#/components/schemas/Instant", "description": "snapshotAt meno maxLateness." },
+              "fields": { "type": "string", "description": "Lista separata da virgole, presente se lo snapshot era proiettato." },
+              "status": { "type": "string", "description": "Lista di stati separati da virgole, presente se lo snapshot era filtrato." }
+            }
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "required": ["code", "message", "schemaVersion", "epoch"],
+        "properties": {
+          "code": { "type": "string" },
+          "message": { "type": "string", "description": "Testo fisso in inglese corrispondente allo stato HTTP." },
+          "schemaVersion": { "$ref": "#/components/schemas/Digest" },
+          "epoch": { "$ref": "#/components/schemas/Epoch" },
+          "collection": { "$ref": "#/components/schemas/CollectionName", "description": "Presente se la richiesta riguarda una collezione nota." }
+        }
+      },
+      "CursorExpired": {
+        "$ref": "#/components/schemas/Error",
+        "required": ["reason", "sourceCode"],
+        "properties": {
+          "code": { "enum": ["CURSOR_EXPIRED"] },
+          "reason": { "enum": ["RETENTION", "EPOCH_CHANGED"] },
+          "sourceCode": { "const": "SOURCE_CURSOR_EXPIRED" }
+        }
+      },
+      "EncodingError": {
+        "type": "object", "additionalProperties": false,
+        "required": ["code", "message", "schemaVersion"],
+        "properties": {
+          "code": { "enum": ["ENCODING_ERROR"] },
+          "message": { "const": "Internal Server Error" },
+          "schemaVersion": { "$ref": "#/components/schemas/Digest" }
+        }
+      }
+    }
+  }
+}

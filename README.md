@@ -74,6 +74,8 @@ Un journal nuovo acquisisce dominio, seme e ciclo. Al riavvio il journal recuper
 
 ## Lettura e amministrazione
 
+Il contratto [OpenAPI 3.1](docs/openapi.json) descrive le API di lettura e le sonde, con esempi fittizi SUAP. Le regole di comportamento sono nel [contratto HTTP](docs/CONTRACT.md).
+
 Negli esempi impostare `base` con schema, host e porta del mock. I due bearer hanno ruoli distinti.
 
 ```sh

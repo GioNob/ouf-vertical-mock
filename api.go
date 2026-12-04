@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"strconv"
@@ -181,7 +182,11 @@ func (s *store) read(w http.ResponseWriter, r *http.Request, path []string, name
 		return sc.Lifecycle.describe(object{"collection": name, "epoch": s.Epoch, "schemaVersion": c.Active, "fields": sc.Fields, "key": sc.Key,
 			"geometry": sc.Geometry, "fieldsSha256": digest(sc.Fields)}), nil
 	case "items":
-		data, prob := s.items(name, r.URL.Query())
+		q, err := url.ParseQuery(r.URL.RawQuery)
+		if err != nil {
+			return nil, badPosition
+		}
+		data, prob := s.items(name, q)
 		if prob == nil {
 			s.lastRead[name] = now
 		}

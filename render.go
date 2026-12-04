@@ -34,16 +34,21 @@ func sample(seed int64, collection, id, origin string, rev int64, draw int) uint
 }
 
 func render(seed int64, r record, s schema) item {
+	return renderFields(seed, r, s, s.Fields)
+}
+
+func renderFields(seed int64, r record, s schema, fields []field) item {
 	it := item{ID: r.ID, Revision: r.Revision, Op: r.Op, ChangedAt: r.ChangedAt}
 	if it.Op == "DELETE" {
 		return it
 	}
-	it.Properties = make(map[string]any, len(s.Fields))
-	// Cache underlying values separately so relative dates can use their
-	// anchor even when the anchor's nullable projection is null.
-	values := map[string]any{}
-	var value func(string) any
-	value = func(name string) any {
+	it.Properties = make(map[string]any, len(fields))
+	// Relative dates use the underlying anchor even when it is null in the
+	// payload or excluded from it. Only the selected fields go in Properties.
+	type fieldValue struct{ underlying, payload any }
+	values := map[string]fieldValue{}
+	var value func(string) fieldValue
+	value = func(name string) fieldValue {
 		if v, ok := values[name]; ok {
 			return v
 		}
@@ -86,7 +91,7 @@ func render(seed int64, r record, s schema) item {
 			v = draw()%2 == 1
 		case "date":
 			if g.After != "" {
-				base, _ := time.Parse(time.DateOnly, value(g.After).(string))
+				base, _ := time.Parse(time.DateOnly, value(g.After).underlying.(string))
 				v = base.AddDate(0, 0, int(between(int64(*g.MinDays), int64(*g.MaxDays)))).Format(time.DateOnly)
 			} else {
 				a, _ := time.Parse(time.DateOnly, g.From)
@@ -128,19 +133,19 @@ func render(seed int64, r record, s schema) item {
 				v = object{"type": "Polygon", "coordinates": [][][]float64{ring}}
 			}
 		}
-		values[name] = v
-		projected := v
+		result := fieldValue{underlying: v, payload: v}
 		if g.NullPercent != nil && int(draw()%100) < *g.NullPercent {
-			projected = nil
+			result.payload = nil
 		}
-		it.Properties[name] = projected
-		return v
+		values[name] = result
+		return result
 	}
-	for _, f := range s.Fields {
-		value(f.Name)
+	for _, f := range fields {
+		payload := value(f.Name).payload
 		if override, ok := r.Properties[f.Name]; ok && f.Type == override.Type {
-			it.Properties[f.Name] = override.Value
+			payload = override.Value
 		}
+		it.Properties[f.Name] = payload
 	}
 	return it
 }

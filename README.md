@@ -83,6 +83,7 @@ admin_auth='Authorization: Bearer demo-admin'
 curl -i -H "$read_auth" "$base/collections"
 curl -sS -H "$read_auth" "$base/collections/edicole/schema"
 curl -sS -H "$read_auth" "$base/collections/edicole/items?mode=SNAPSHOT&limit=10"
+curl -sS -H "$read_auth" "$base/collections/edicole/items?mode=SNAPSHOT&fields=cap,indirizzo"
 curl -sS -G -H "$read_auth" "$base/collections/edicole/items" \
   --data-urlencode mode=WATERMARK --data-urlencode 'changedSince=2026-01-01T00:00:00Z'
 curl -sS -H "$admin_auth" "$base/admin/status"
@@ -95,6 +96,8 @@ post clock '{"advance":"PT3M"}'
 post schema '{"collection":"edicole","action":"add","name":"aperta","type":"boolean"}'
 post outage '{"collection":"edicole","kind":"RATE_LIMITED","duration":"PT30S","retryAfter":5}'
 ```
+
+`fields` seleziona le proprietà dello schema corrente della collezione nello snapshot e nei delta. `id`, `revision`, `op` e `changedAt` restano nella busta di ogni item. I token di pagina e di ripresa conservano la selezione. Per avviare un poll via watermark, riportare `fields` da `resume.watermark` insieme a `changedSince`. All'avvio di una lettura senza `fields` si ricevono tutte le proprietà. Un campo sconosciuto dà `400 INVALID_FIELDS`. [Contratto HTTP, sezione 4.3](docs/CONTRACT.md#43-get-collectionscitems)
 
 Il ritardo assegna subito `revision` e `changedAt`. La sequenza viene assegnata alla pubblicazione. Nell'esempio il consumatore può ricevere prima il `DELETE` e poi l'aggiornamento con revisione minore. Il generatore automatico può sostituire un'operazione con un aggiornamento tardivo e ripubblicare un evento già visibile nello stesso ciclo. I comandi applicano tutto il lotto oppure rispondono `409 TARGET_NOT_AVAILABLE`.
 

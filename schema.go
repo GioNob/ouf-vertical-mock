@@ -27,10 +27,15 @@ type schema struct {
 	Origins    map[string]string    `json:"origins"`
 	Generators map[string]generator `json:"generators"`
 	BBox       []float64            `json:"bbox"`
+	Lifecycle  *lifecycle           `json:"lifecycle,omitempty"`
 }
 
 func (s schema) version() string {
-	return digest([]any{s.Fields, s.Key, s.Geometry})
+	parts := []any{s.Fields, s.Key, s.Geometry}
+	if s.Lifecycle != nil {
+		parts = append(parts, s.Lifecycle)
+	}
+	return digest(parts)
 }
 
 func (s schema) sort() {
@@ -38,7 +43,7 @@ func (s schema) sort() {
 }
 
 func (d definition) schema() schema {
-	s := schema{Key: []string{"id"}, Origins: map[string]string{}, Generators: map[string]generator{}}
+	s := schema{Key: []string{"id"}, Origins: map[string]string{}, Generators: map[string]generator{}, Lifecycle: d.Lifecycle}
 	if d.Geometry != nil {
 		s.Geometry = &d.Geometry.geometry
 		s.BBox = d.Geometry.BBox
@@ -92,7 +97,7 @@ func (s schema) validate() error {
 			g = next
 		}
 	}
-	return nil
+	return s.validateLifecycle()
 }
 
 type schemaEdit struct {

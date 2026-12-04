@@ -45,6 +45,10 @@ type record struct {
 	ChangedAt      time.Time               `json:"changedAt"`
 	SnapshotHidden bool                    `json:"snapshotHidden,omitempty"`
 	Properties     map[string]fixtureValue `json:"properties,omitempty"`
+	Status         string                  `json:"status,omitempty"`
+	PreviousStatus string                  `json:"previousStatus,omitempty"`
+	PresentedOn    string                  `json:"presentedOn,omitempty"`
+	ClosedOn       string                  `json:"closedOn,omitempty"`
 }
 
 type fixtureValue struct {
@@ -80,6 +84,9 @@ type checkpoint struct {
 	Floor       int64                  `json:"floor"`
 	Collections map[string]*collection `json:"collections"`
 	Windows     map[string]window      `json:"windows"`
+
+	// Identifiers reserved by lifecycle collections in previous epochs.
+	RetiredIDs map[string]map[string]bool `json:"retiredIds,omitempty"`
 }
 
 type transaction struct {
@@ -406,6 +413,23 @@ func (s *store) reset(d domain) error {
 	}
 	if s.Key != "" {
 		cp.Key, cp.Offset, cp.ClockFloor = s.Key, s.Offset, s.now()
+		cp.RetiredIDs = maps.Clone(s.RetiredIDs)
+		for name, c := range s.Collections {
+			if c.Definition.Lifecycle == nil || len(c.live) == 0 {
+				continue
+			}
+			if cp.RetiredIDs == nil {
+				cp.RetiredIDs = map[string]map[string]bool{}
+			}
+			ids := maps.Clone(cp.RetiredIDs[name])
+			if ids == nil {
+				ids = map[string]bool{}
+			}
+			for id := range c.live {
+				ids[id] = true
+			}
+			cp.RetiredIDs[name] = ids
+		}
 	}
 	if err := s.replace(cp, nil); err != nil {
 		return err

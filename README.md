@@ -98,6 +98,34 @@ post outage '{"collection":"edicole","kind":"RATE_LIMITED","duration":"PT30S","r
 
 Il ritardo assegna subito `revision` e `changedAt`. La sequenza viene assegnata alla pubblicazione. Nell'esempio il consumatore può ricevere prima il `DELETE` e poi l'aggiornamento con revisione minore. Il generatore automatico può sostituire un'operazione con un aggiornamento tardivo e ripubblicare un evento già visibile nello stesso ciclo. I comandi applicano tutto il lotto oppure rispondono `409 TARGET_NOT_AVAILABLE`.
 
+### Demo SUAP
+
+Per avviare la fonte SUAP usare `OUF_MOCK_DOMAIN_FILE="$PWD/examples/domain-suap.json"` con una directory dati dedicata. Il catalogo espone `scia_vicinato` e `aut_carburanti`. Ogni record rappresenta un'istanza del procedimento, con stato, date, indirizzo e riferimenti catastali e d'impresa fittizi. I due schemi usano i rispettivi campi e codici nativi. La riconciliazione con gli oggetti urbani avviene in OUF. [Dominio SUAP](examples/domain-suap.json)
+
+Nel container montare `examples/domain-suap.json` in sola lettura e impostare `OUF_MOCK_DOMAIN_FILE` al percorso del mount.
+
+Con le variabili e la funzione `post` definite sopra, fermare la generazione e aprire uno snapshot delle sole SCIA concluse.
+
+```sh
+post rate '{"count":0}'
+curl -sS -H "$read_auth" "$base/collections"
+curl -sS -H "$read_auth" "$base/collections/scia_vicinato/schema"
+post inject '{"collection":"scia_vicinato","kind":"create","id":"SCIA-FITT-DEMO"}'
+curl -sS -H "$read_auth" "$base/collections/scia_vicinato/items?mode=SNAPSHOT&status=EVASA"
+```
+
+Copiare `resume.cursor` dall'ultima pagina in `cursor`, poi eseguire le tre modifiche e leggere il delta.
+
+```sh
+cursor='<resume.cursor>'
+post inject '{"collection":"scia_vicinato","kind":"close","id":"SCIA-FITT-DEMO"}'
+post inject '{"collection":"scia_vicinato","kind":"update","id":"SCIA-FITT-DEMO"}'
+post inject '{"collection":"scia_vicinato","kind":"reopen","id":"SCIA-FITT-DEMO"}'
+curl -sS -G -H "$read_auth" "$base/collections/scia_vicinato/items" --data-urlencode "cursor=$cursor"
+```
+
+Il delta mostra tre revisioni dello stesso `id`. La chiusura e la rettifica hanno stato `EVASA`. La riapertura ha stato `RIESAME` e data di chiusura `null`. Compare nel delta filtrato perché fa uscire la pratica dal perimetro. Il generatore automatico produce gli stessi tipi di modifica. Gli identificativi SUAP restano riservati nel journal anche dopo `reset`. [Contratto del profilo SUAP](docs/CONTRACT.md#51-profilo-suap)
+
 ## Registro atteso e regole del consumatore
 
 ```sh

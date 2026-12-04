@@ -46,7 +46,8 @@ func provenanceOverrides(sc schema, values map[string]string) (map[string]fixtur
 		default:
 			return nil, false
 		}
-		if !slices.ContainsFunc(sc.Fields, func(f field) bool { return f.Name == name && f.Type == kind }) {
+		if sc.Generators[name].Kind == "lifecycle" ||
+			!slices.ContainsFunc(sc.Fields, func(f field) bool { return f.Name == name && f.Type == kind }) {
 			return nil, false
 		}
 		out[name] = fixtureValue{Type: kind, Value: value}
@@ -99,6 +100,8 @@ func (t *targets) choose(id string, draw uint64) (string, bool) {
 // (including sequence allocation and the deterministic sampler) untouched.
 func (s *store) plan(tx *transaction, in injection, now time.Time) error {
 	c := s.Collections[in.Collection]
+	lifecycle := c.Definition.Lifecycle
+	retired := s.RetiredIDs[in.Collection]
 	visible := maps.Clone(c.live)
 	latest := maps.Clone(visible)
 	for _, p := range s.Pending {
@@ -192,12 +195,15 @@ func (s *store) plan(tx *transaction, in injection, now time.Time) error {
 			if e.ID == "" {
 				base := fmt.Sprintf("%s%06d", c.Definition.Prefix, n)
 				e.ID = base
-				for suffix := 1; latest[e.ID].ID != ""; suffix++ {
+				for suffix := 1; latest[e.ID].ID != "" || retired[e.ID]; suffix++ {
 					e.ID = fmt.Sprintf("%s-%d", base, suffix)
 				}
 			}
 			if prev, ok := latest[e.ID]; ok && prev.Op != "DELETE" {
 				return fmt.Errorf("target already exists")
+			}
+			if retired[e.ID] || (lifecycle != nil && latest[e.ID].ID != "") {
+				return fmt.Errorf("target identifier has already been used")
 			}
 		case "tombstone":
 			if c.Definition.Delta.Deletions != "EXPLICIT" || (latest[e.ID].ID != "" && latest[e.ID].Op != "DELETE") {
@@ -227,6 +233,18 @@ func (s *store) plan(tx *transaction, in injection, now time.Time) error {
 		}
 		if !e.ChangedAt.After(prev.ChangedAt) {
 			e.ChangedAt = prev.ChangedAt.Add(time.Nanosecond)
+		}
+		if lifecycle != nil {
+			if origin == "GENERATED" && kind == "update" && draw(6)%3 == 0 {
+				kind = "close"
+				if prev.Status == lifecycle.Closed {
+					kind = "reopen"
+				}
+				e.Kind = strings.ToUpper(kind)
+			}
+			if err := lifecycle.apply(&e, prev, kind); err != nil {
+				return err
+			}
 		}
 		if kind == "delete" || kind == "tombstone" {
 			e.Op = "DELETE"
@@ -284,6 +302,9 @@ func (s *store) fixtureRecord(c *collection, e record, in injection, now time.Ti
 		}
 		if e.ID == "" || now.Sub(e.ChangedAt) > limit || !c.offersEvent(e) {
 			return record{}, fmt.Errorf("no visible target within maxLateness")
+		}
+		if c.Definition.Lifecycle != nil && e.Status == "" {
+			return record{}, fmt.Errorf("target has no native lifecycle")
 		}
 		original := render(s.Seed, e, c.Versions[c.Active])
 		if len(in.overrides) != 0 {

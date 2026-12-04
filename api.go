@@ -158,9 +158,9 @@ func (s *store) read(w http.ResponseWriter, r *http.Request, path []string, name
 		for _, name := range slices.Sorted(maps.Keys(s.Collections)) {
 			c := s.Collections[name]
 			d := c.Definition
-			rows = append(rows, object{"collection": name, "epoch": s.Epoch, "title": d.Title, "schemaVersion": c.Active, "fieldsSha256": digest(c.Versions[c.Active].Fields),
+			rows = append(rows, d.Lifecycle.describe(object{"collection": name, "epoch": s.Epoch, "title": d.Title, "schemaVersion": c.Active, "fieldsSha256": digest(c.Versions[c.Active].Fields),
 				"deltaModes": d.Delta.Modes, "defaultMode": d.Delta.Default, "deletions": d.Delta.Deletions, "maxLateness": c.Rate.MaxLateness,
-				"cycle": iso(s.Cycle), "retention": iso(s.cfg.Retention), "retainedFrom": c.RetainedFrom})
+				"cycle": iso(s.Cycle), "retention": iso(s.cfg.Retention), "retainedFrom": c.RetainedFrom}))
 		}
 		return object{"epoch": s.Epoch, "schemaVersion": s.catalogVersion(), "collections": rows}, nil
 	}
@@ -178,8 +178,8 @@ func (s *store) read(w http.ResponseWriter, r *http.Request, path []string, name
 	case "schema":
 		s.lastRead[name] = now
 		sc := c.Versions[c.Active]
-		return object{"collection": name, "epoch": s.Epoch, "schemaVersion": c.Active, "fields": sc.Fields, "key": sc.Key,
-			"geometry": sc.Geometry, "fieldsSha256": digest(sc.Fields)}, nil
+		return sc.Lifecycle.describe(object{"collection": name, "epoch": s.Epoch, "schemaVersion": c.Active, "fields": sc.Fields, "key": sc.Key,
+			"geometry": sc.Geometry, "fieldsSha256": digest(sc.Fields)}), nil
 	case "items":
 		data, prob := s.items(name, r.URL.Query())
 		if prob == nil {

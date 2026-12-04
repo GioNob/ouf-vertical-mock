@@ -58,6 +58,10 @@ func (l *lifecycle) describe(out object) object {
 	return out
 }
 
+func (l *lifecycle) initialize(e *record) {
+	e.Status, e.PresentedOn, e.ClosedOn = l.Initial, e.ChangedAt.Format(time.DateOnly), ""
+}
+
 // Keep the previous state on change events so filtered delta readers also
 // receive exits. Updates, including delayed ones, preserve the native dates.
 func (l *lifecycle) apply(e *record, prev record, kind string) error {
@@ -65,7 +69,7 @@ func (l *lifecycle) apply(e *record, prev record, kind string) error {
 	e.PresentedOn, e.ClosedOn = prev.PresentedOn, prev.ClosedOn
 	switch kind {
 	case "create":
-		e.Status, e.PresentedOn = l.Initial, e.ChangedAt.Format(time.DateOnly)
+		l.initialize(e)
 	case "close":
 		if prev.Status != l.Initial && prev.Status != l.Reopened {
 			return fmt.Errorf("closing requires an open record")

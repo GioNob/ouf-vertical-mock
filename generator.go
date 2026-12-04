@@ -303,9 +303,6 @@ func (s *store) fixtureRecord(c *collection, e record, in injection, now time.Ti
 		if e.ID == "" || now.Sub(e.ChangedAt) > limit || !c.offersEvent(e) {
 			return record{}, fmt.Errorf("no visible target within maxLateness")
 		}
-		if c.Definition.Lifecycle != nil && e.Status == "" {
-			return record{}, fmt.Errorf("target has no native lifecycle")
-		}
 		original := render(s.Seed, e, c.Versions[c.Active])
 		if len(in.overrides) != 0 {
 			e.Properties = applyOverrides(e.Properties, in.overrides)
@@ -313,6 +310,10 @@ func (s *store) fixtureRecord(c *collection, e record, in injection, now time.Ti
 			e.Op = "DELETE"
 		} else {
 			e.Op = "UPSERT"
+			// An unknown tombstone has no lifecycle values to carry into the copy.
+			if lifecycle := c.Definition.Lifecycle; lifecycle != nil && e.Status == "" {
+				lifecycle.initialize(&e)
+			}
 		}
 		if itemHash(original) == itemHash(render(s.Seed, e, c.Versions[c.Active])) {
 			return record{}, fmt.Errorf("conflict must change the rendered item")

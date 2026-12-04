@@ -2,7 +2,10 @@ package main
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"maps"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -14,11 +17,23 @@ const suapItems = "/collections/scia_vicinato/items"
 
 func newSUAPLab(t *testing.T) *lab {
 	t.Helper()
+	return newSUAPLabWithFixtures(t, false)
+}
+
+func newSUAPLabWithFixtures(t *testing.T, fixtures bool) *lab {
+	t.Helper()
 	l := &lab{T: t, clock: time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)}
-	c := config{Dir: t.TempDir(), DomainFile: "examples/domain-suap.json", Retention: 7 * 24 * time.Hour,
-		Cycle: time.Minute, MaxLate: 10 * time.Minute, Seed: 73,
+	domain, err := os.ReadFile("examples/domain-suap.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "domain.json")
+	if err := os.WriteFile(path, domain, 0600); err != nil {
+		t.Fatal(err)
+	}
+	c := config{Dir: t.TempDir(), DomainFile: path, Retention: 7 * 24 * time.Hour,
+		Cycle: time.Minute, MaxLate: 10 * time.Minute, V3Fixtures: fixtures, Seed: 73,
 		ReadToken: sha256.Sum256([]byte("reader")), AdminToken: sha256.Sum256([]byte("admin"))}
-	var err error
 	l.store, err = openStore(c, func() time.Time { return l.clock })
 	if err != nil {
 		t.Fatal(err)
@@ -214,6 +229,80 @@ func TestSUAPGeneratorProducesLifecycle(t *testing.T) {
 			if !seen[kind] {
 				t.Errorf("%s: missing valid generated %s", name, kind)
 			}
+		}
+	}
+}
+
+func TestSUAPFilteredCursorExpiresAfterStatusChange(t *testing.T) {
+	l := newSUAPLab(t)
+	filtered := l.page(suapItems + "?status=EVASA")
+	unfiltered := l.page(suapItems)
+	domain, err := os.ReadFile(l.cfg.DomainFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated := strings.Replace(string(domain), `"closed": "EVASA"`, `"closed": "CONCLUSA"`, 1)
+	if err := os.WriteFile(l.cfg.DomainFile, []byte(updated), 0600); err != nil {
+		t.Fatal(err)
+	}
+	l.command("reset", `{"reloadDomain":true}`)
+	l.page(suapItems + "?status=CONCLUSA")
+	l.request("GET", suapItems+"?status=EVASA", "", "reader", 400)
+	l.expiry(suapItems+"?cursor="+*unfiltered.Next, "reader", "EPOCH_CHANGED")
+	l.expiry(suapItems+"?cursor="+*filtered.Next, "reader", "EPOCH_CHANGED")
+	l.expiry(suapItems+"?cursor="+*filtered.Next+"&status=EVASA", "reader", "EPOCH_CHANGED")
+}
+
+func TestSUAPConflictInvertsUnknownTombstone(t *testing.T) {
+	l := newSUAPLabWithFixtures(t, true)
+	const collection, id = "scia_vicinato", "SCIA-FITT-SCONOSCIUTA"
+	tombstone := l.inject(collection, "tombstone", id).Rows[0]
+	l.restart()
+	conflict := l.inject(collection, "conflict", id).Rows[0]
+	deleted, inverted := tombstone.Item, conflict.Item
+	if conflict.Kind != "CONFLICT" || deleted.Op != "DELETE" || inverted.Op != "UPSERT" ||
+		inverted.ID != deleted.ID || inverted.Revision != deleted.Revision || !inverted.ChangedAt.Equal(deleted.ChangedAt) ||
+		inverted.Properties["stato_pratica"] != "RICEVUTA" || inverted.Properties["data_invio_scia"] != "2026-05-01" ||
+		inverted.Properties["data_chiusura_scia"] != nil || conflict.ContentSha256 == tombstone.ContentSha256 {
+		t.Fatalf("expected a conflicting native UPSERT at the tombstone position: %+v / %+v", tombstone, conflict)
+	}
+	if page := l.page(suapItems); !reflect.DeepEqual(page.Items, []item{deleted, inverted}) {
+		t.Fatalf("expected both arrivals in the delta: %+v", page.Items)
+	}
+	if page := l.page(suapItems + "?mode=SNAPSHOT"); !reflect.DeepEqual(page.Items, []item{deleted}) {
+		t.Fatalf("conflict changed the source snapshot: %+v", page.Items)
+	}
+	if rows := l.expected("collection=" + collection).Rows; !reflect.DeepEqual(rows, []ledgerRow{tombstone, conflict}) {
+		t.Fatalf("unexpected tombstone and conflict ledger rows: %+v", rows)
+	}
+}
+
+func TestSUAPExpectedLifecycleKindsMatchContract(t *testing.T) {
+	l := newSUAPLab(t)
+	const collection, id = "scia_vicinato", "SCIA-FITT-REGISTRO"
+	l.inject(collection, "create", id)
+	l.inject(collection, "close", id)
+	l.inject(collection, "reopen", id)
+	rows := l.expected("collection=" + collection).Rows
+	if len(rows) != 3 || rows[0].Kind != "CREATE" || rows[1].Kind != "CLOSE" || rows[2].Kind != "REOPEN" {
+		t.Fatalf("unexpected lifecycle ledger rows: %+v", rows)
+	}
+
+	contract, err := os.ReadFile("docs/CONTRACT.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, _ := strings.Cut(string(contract), "### 6.2 ")
+	_, example, _ := strings.Cut(section, "```json")
+	example, _, _ = strings.Cut(example, "```")
+	var documented struct{ Rows []struct{ Kind string } }
+	if err := json.Unmarshal([]byte(example), &documented); err != nil || len(documented.Rows) != 1 {
+		t.Fatalf("invalid /admin/expected contract example: %v", err)
+	}
+	kinds := strings.Split(documented.Rows[0].Kind, "|")
+	for _, row := range rows {
+		if !slices.Contains(kinds, row.Kind) {
+			t.Errorf("/admin/expected contract is missing kind %s", row.Kind)
 		}
 	}
 }

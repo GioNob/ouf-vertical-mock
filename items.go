@@ -205,14 +205,24 @@ func (s *store) items(name string, q url.Values) (envelope, *problem) {
 	if prob != nil {
 		return out, prob
 	}
+	hasPosition := q.Has(key)
 	for k, vs := range q {
-		if len(vs) != 1 || (k != "limit" && k != "mode" && k != key && !(k == "status" && sc.Lifecycle != nil) &&
-			!(mode == "WATERMARK" && !q.Has(key) && (k == "changedSince" || k == "afterId"))) {
+		if len(vs) != 1 || (k != "limit" && k != "mode" && k != key && k != "status" &&
+			!(mode == "WATERMARK" && !hasPosition && (k == "changedSince" || k == "afterId"))) {
 			return out, badPosition
 		}
 	}
-	var status string
+	p := position{Epoch: s.Epoch, Collection: name, Mode: mode, Low: s.Floor, High: s.head(), At: s.now(), MaxLateness: c.Rate.MaxLateness}
+	if hasPosition {
+		p, prob = s.decode(q.Get(key), name, mode)
+		if prob != nil {
+			return out, prob
+		}
+	}
 	if q.Has("status") {
+		if sc.Lifecycle == nil {
+			return out, badPosition
+		}
 		states := strings.Split(q.Get("status"), ",")
 		known := sc.Lifecycle.states()
 		for _, state := range states {
@@ -221,20 +231,15 @@ func (s *store) items(name string, q url.Values) (envelope, *problem) {
 			}
 		}
 		slices.Sort(states)
-		status = strings.Join(slices.Compact(states), ",")
-	}
-	p := position{Epoch: s.Epoch, Collection: name, Mode: mode, Low: s.Floor, High: s.head(), At: s.now(), MaxLateness: c.Rate.MaxLateness, Status: status}
-	if q.Has(key) {
-		token := q.Get(key)
-		p, prob = s.decode(token, name, mode)
-		if prob != nil {
-			return out, prob
-		}
-		if status != "" && status != p.Status {
+		status := strings.Join(slices.Compact(states), ",")
+		if hasPosition && status != p.Status {
 			return out, badPosition
 		}
+		p.Status = status
+	}
+	if hasPosition {
 		if p.Tail {
-			id := digest(token)
+			id := digest(q.Get(key))
 			if w, ok := s.Windows[id]; ok {
 				p.High, p.Limit = w.High, w.Limit
 			} else {

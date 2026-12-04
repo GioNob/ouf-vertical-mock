@@ -227,7 +227,7 @@ I comandi sono atomici. Un lotto che non si può eseguire per intero fallisce co
 ```json
 {"schemaVersion": "…", "rows": [{
    "sequence": 123, "epoch": "<epoca corrente>", "recordedAt": "…", "collection": "edicole",
-   "origin": "GENERATED|INJECTED", "kind": "CREATE|UPDATE|DELETE|DUPLICATE|LATE_UPDATE",
+   "origin": "GENERATED|INJECTED", "kind": "CREATE|UPDATE|DELETE|DUPLICATE|LATE_UPDATE|CLOSE|REOPEN|TOMBSTONE|CONFLICT|SNAPSHOT_HIDE|SNAPSHOT_SHOW",
    "lateness": "PT3M|null", "deleteVisibility": "EXPLICIT|SNAPSHOT_ONLY|null",
    "emittedSchemaVersion": "…", "renderedSchemaVersion": "…",
    "item": {"id": "…", "revision": 7, "op": "UPSERT", "changedAt": "…", "properties": {}},

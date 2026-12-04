@@ -129,6 +129,40 @@ curl -sS -G -H "$read_auth" "$base/collections/scia_vicinato/items" --data-urlen
 
 Il delta mostra tre revisioni dello stesso `id`. La chiusura e la rettifica hanno stato `EVASA`. La riapertura ha stato `RIESAME` e data di chiusura `null`. Compare nel delta filtrato perché fa uscire la pratica dal perimetro. Il generatore automatico produce gli stessi tipi di modifica. Gli identificativi SUAP restano riservati nel journal anche dopo `reset`. [Contratto del profilo SUAP](docs/CONTRACT.md#51-profilo-suap)
 
+### Demo V5: SUAP e Tributi
+
+Dalla radice del repository, dopo aver creato i due file dei bearer come in **Avvio locale**, preparare due journal indipendenti in una directory nuova. Il comando è offline e non usa i bearer.
+
+```sh
+seed=73
+scenario="$lab/v5"
+go run . seed-v5 "$scenario" "$seed"
+export OUF_MOCK_SEED="$seed" OUF_MOCK_V3_FIXTURES=disabled
+OUF_MOCK_PORT=8081 OUF_MOCK_DATA_DIR="$scenario/suap" \
+  OUF_MOCK_DOMAIN_FILE="$PWD/examples/domain-suap.json" go run . serve &
+OUF_MOCK_PORT=8082 OUF_MOCK_DATA_DIR="$scenario/tributi" \
+  OUF_MOCK_DOMAIN_FILE="$PWD/examples/domain-tributi.json" go run . serve &
+```
+
+Quando entrambe le sonde `/health/ready` rispondono con `204`, acquisire le SCIA concluse e le utenze TARI da due sorgenti distinte:
+
+```sh
+read_auth="Authorization: Bearer $(cat "$lab/read")"
+curl -sS -H "$read_auth" 'http://localhost:8081/collections/scia_vicinato/items?mode=SNAPSHOT&status=EVASA'
+curl -sS -H "$read_auth" 'http://localhost:8082/collections/utenze_tari/items?mode=SNAPSHOT'
+```
+
+Gli ID locali sono diversi. La coppia catastale fittizia `foglio_catastale` / `particella_catastale` in SUAP corrisponde a `sezione_foglio` / `numero_mappale` in Tributi. Le fonti forniscono anche superfici diverse per significato: superficie di vendita e superficie imponibile.
+
+| Caso | SUAP : Tributi | Dati attesi |
+|---|---|---|
+| Solo SUAP | 1 : 0 | Nessuna utenza corrispondente; il filo resta aperto. |
+| Concorde | 1 : 1 | Stesso riferimento catastale, indirizzo e P.IVA. |
+| Discordante | 1 : 1 | Stesso riferimento catastale e indirizzo, P.IVA diversa. |
+| Ambiguo | 1 : 2 | Due posizioni TARI con lo stesso riferimento catastale, indirizzo e P.IVA; queste evidenze non distinguono le due posizioni. |
+
+Il banco legge `"$scenario/expected-v5.json"` solo dal filesystem: contiene il seme, i casi, gli ID locali e le coppie catastali attese. `/admin/expected` resta il registro degli eventi della singola istanza. La generazione periodica è ferma nei journal preparati; per ripetere la prova usare una nuova directory con lo stesso seme, non `/admin/reset`. Seme uguale riproduce gli stessi casi e valori sintetici, non i timestamp, le epoche o i cursori. [Contratto V5](docs/CONTRACT.md#52-scenario-v5-a-due-fonti)
+
 ## Registro atteso e regole del consumatore
 
 ```sh

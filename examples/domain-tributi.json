@@ -1,0 +1,20 @@
+{
+  "schema": "ouf.vertical-mock-domain.v1",
+  "collections": [
+    {
+      "collection": "utenze_tari",
+      "title": "Registro tributi delle utenze non domestiche (fittizio)",
+      "idPrefix": "TARI-FITT-",
+      "delta": {"modes": ["SNAPSHOT", "CURSOR"], "defaultMode": "CURSOR", "deletions": "EXPLICIT"},
+      "generation": {"count": 0, "create": 25, "update": 70, "delete": 5, "duplicate": 0, "late": 0, "maxLateness": "PT0S"},
+      "fields": [
+        {"name": "id", "type": "string", "nullable": false, "description": "Numero interno della posizione TARI", "generator": {"kind": "id"}},
+        {"name": "via_utenza", "type": "string", "nullable": false, "description": "Ubicazione testuale fittizia dell'utenza", "generator": {"kind": "template", "pattern": "Via Fittizia delle Vetrine {int:1..300}, Comune Immaginario"}},
+        {"name": "sezione_foglio", "type": "string", "nullable": false, "description": "Foglio fittizio dell'immobile iscritto a ruolo", "generator": {"kind": "template", "pattern": "FITT-F{int:1..90}"}},
+        {"name": "numero_mappale", "type": "string", "nullable": false, "description": "Mappale fittizio dell'immobile iscritto a ruolo", "generator": {"kind": "template", "pattern": "FITT-P{int:1..999}"}},
+        {"name": "piva_intestatario", "type": "string", "nullable": false, "description": "Partita IVA fittizia dell'intestatario della posizione", "generator": {"kind": "template", "pattern": "FITT-PIVA-{int:100000..999999}"}},
+        {"name": "superficie_tassabile_mq", "type": "integer", "nullable": false, "description": "Superficie imponibile della posizione, in metri quadrati", "generator": {"kind": "integer", "min": 20, "max": 200}}
+      ]
+    }
+  ]
+}

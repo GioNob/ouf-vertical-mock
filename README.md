@@ -4,7 +4,7 @@ Fonte HTTP di laboratorio per provare Ingestion con dati fittizi, duplicati, rit
 
 ## Avvio locale
 
-Occorrono Go 1.27.4 e una directory dati scrivibile riservata a un solo processo. Questo esempio per shell POSIX usa credenziali fittizie.
+Occorrono Go 1.27.5 e una directory dati scrivibile riservata a un solo processo. Questo esempio per shell POSIX usa credenziali fittizie.
 
 ```sh
 lab=$(mktemp -d)

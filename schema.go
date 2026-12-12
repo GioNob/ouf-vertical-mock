@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 )
@@ -223,4 +224,81 @@ func editSchema(old schema, e schemaEdit) (schema, error) {
 	}
 	s.sort()
 	return s, s.validate()
+}
+
+// A wire declaration, never part of schema.version(), the journal or ITEMS.
+type schemaProjection struct {
+	Operation string   `json:"operation"`
+	TypeName  string   `json:"typeName"`
+	Version   string   `json:"version"`
+	Key       []string `json:"key"`
+	Document  object   `json:"document"`
+}
+
+type schemaFixture struct {
+	domainHash string
+	native     schema
+	projection schemaProjection
+	items      bool
+}
+
+func (f *schemaFixture) matches(s *store, c *collection) bool {
+	// A persisted domain can differ from the file at restart. Also check
+	// generators, which do not participate in the native version.
+	return s.DomainHash == f.domainHash && reflect.DeepEqual(c.Versions[c.Active], f.native)
+}
+
+func loadSchemaFixture(c config, profile string) (*schemaFixture, error) {
+	switch profile {
+	case "disabled":
+		return nil, nil
+	case "v5", "v5-description", "v5-active":
+	default:
+		return nil, fmt.Errorf("invalid OUF_MOCK_SCHEMA_PROFILE")
+	}
+	d, err := loadDomain(c.DomainFile, c.MaxLate)
+	if err != nil {
+		return nil, err
+	}
+	// Pin the entire decoded domain, including the generator declarations.
+	// Only these fixtures have a complete, independently specified document.
+	var typ string
+	switch digest(d) {
+	case "6959ddab9e055ea81690790b9412d76e869b780fd5dcbc0436699043fda04762":
+		typ = "Sportello"
+	case "c67c2e1dd60c211d57cfbfeb58aa9214fdad42084c5d5bd929d10b846d496cdb":
+		typ = "Recapito"
+	default:
+		return nil, fmt.Errorf("domain not admitted for OUF_MOCK_SCHEMA_PROFILE")
+	}
+	def := d.Collections[0]
+	sc := def.schema()
+	props := object{
+		"id":         object{"type": "string", "minLength": 1},
+		"codice":     object{"type": "string"},
+		"nome":       object{"type": "string"},
+		"tipo":       object{"$ref": "#/$defs/Categoria"},
+		"posti":      object{"type": "integer", "minimum": 1, "maximum": 90},
+		"aggiornato": object{"type": "string", "format": "date-time"},
+		"scadenza":   object{"type": []string{"string", "null"}, "format": "date"},
+	}
+	for _, field := range sc.Fields {
+		props[field.Name].(object)["description"] = field.Description
+	}
+	if profile == "v5-description" {
+		props["nome"].(object)["description"] = "Nome della sede."
+	}
+	doc := object{
+		"type": "object", "description": def.Title,
+		"required":   []string{"id", "codice", "nome", "tipo", "posti", "aggiornato", "scadenza"},
+		"properties": props,
+		"$defs":      object{"Categoria": object{"type": "string", "enum": sc.Generators["tipo"].Values}},
+	}
+	return &schemaFixture{
+		domainHash: d.fileHash, native: sc, items: profile == "v5-active",
+		projection: schemaProjection{
+			Operation: "GET /collections/" + def.Name + "/items", TypeName: typ,
+			Version: "1", Key: []string{"/id"}, Document: doc,
+		},
+	}, nil
 }

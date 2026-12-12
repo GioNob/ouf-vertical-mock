@@ -170,6 +170,14 @@ func (s *store) read(w http.ResponseWriter, r *http.Request, path []string, name
 	}
 	c := s.Collections[name]
 	if path[2] == "schema" || path[2] == "items" {
+		if f := s.cfg.SchemaFixture; f != nil {
+			if !f.matches(s, c) {
+				return nil, &problem{409, "SCHEMA_DRIFT"}
+			}
+			if path[2] == "items" && !f.items {
+				return nil, &problem{403, "SCHEMA_ONLY"}
+			}
+		}
 		if wait := s.lastRead[name].Add(s.cfg.ReadInterval).Sub(now); wait > 0 {
 			w.Header().Set("Retry-After", strconv.FormatInt(seconds(wait), 10))
 			return nil, &problem{429, "RATE_LIMITED"}
@@ -179,8 +187,12 @@ func (s *store) read(w http.ResponseWriter, r *http.Request, path []string, name
 	case "schema":
 		s.lastRead[name] = now
 		sc := c.Versions[c.Active]
-		return sc.Lifecycle.describe(object{"collection": name, "epoch": s.Epoch, "schemaVersion": c.Active, "fields": sc.Fields, "key": sc.Key,
-			"geometry": sc.Geometry, "fieldsSha256": digest(sc.Fields)}), nil
+		body := sc.Lifecycle.describe(object{"collection": name, "epoch": s.Epoch, "schemaVersion": c.Active, "fields": sc.Fields, "key": sc.Key,
+			"geometry": sc.Geometry, "fieldsSha256": digest(sc.Fields)})
+		if f := s.cfg.SchemaFixture; f != nil {
+			body["projection"] = f.projection
+		}
+		return body, nil
 	case "items":
 		q, err := url.ParseQuery(r.URL.RawQuery)
 		if err != nil {

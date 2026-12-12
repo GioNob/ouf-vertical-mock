@@ -60,6 +60,7 @@ Prima di `USR1` il servizio resta in attesa. Dopo il segnale, `GET /health/ready
 | `OUF_MOCK_MAX_LATENESS` | `PT10M` | Massimo configurabile per collezione, inferiore alla retention |
 | `OUF_MOCK_READ_MIN_INTERVAL` | `PT0S` | Intervallo minimo fra letture riuscite di `schema` o `items` della stessa collezione |
 | `OUF_MOCK_CLOCK_CONTROL` | `disabled` | `enabled` espone `POST /admin/clock` |
+| `OUF_MOCK_SCHEMA_PROFILE` | `disabled` | [Prova sintetica SCHEMA](docs/SCHEMA.md) su due domini dedicati. I profili `v5` e `v5-description` consentono solo i metadati. `v5-active` è riservato alla fase di prova dopo attivazione simulata. |
 | `OUF_MOCK_V3_FIXTURES` | `disabled` | `enabled` abilita le fixture V3 e richiede una directory dati di laboratorio separata, con journal v2 |
 
 Le durate usano giorni, ore, minuti e secondi ISO 8601, anche con frazioni di secondo. Una configurazione invalida interrompe l'avvio. La rotazione dei bearer richiede un riavvio. [Registro della configurazione](docs/CONFIGURATION_REGISTER.md)

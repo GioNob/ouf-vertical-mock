@@ -1,0 +1,57 @@
+{
+  "API_REF_CYCLE": {
+    "operation": "GET /synthetic",
+    "typeName": "Synthetic",
+    "version": "1",
+    "key": [
+      "/id"
+    ],
+    "document": {
+      "type": "object",
+      "properties": {
+        "again": {
+          "$ref": "#"
+        }
+      }
+    }
+  },
+  "API_REF_EXTERNAL": {
+    "operation": "GET /synthetic",
+    "typeName": "Synthetic",
+    "version": "1",
+    "key": [
+      "/id"
+    ],
+    "document": {
+      "$ref": "urn:example:external"
+    }
+  },
+  "API_COMPOSITION_UNSUPPORTED": {
+    "operation": "GET /synthetic",
+    "typeName": "Synthetic",
+    "version": "1",
+    "key": [
+      "/id"
+    ],
+    "document": {
+      "oneOf": [
+        {
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "API_METADATA": {
+    "operation": "GET /synthetic",
+    "typeName": "Synthetic",
+    "version": "1",
+    "key": [
+      "/id"
+    ],
+    "document": {
+      "type": "object",
+      "properties": {},
+      "unrecognized": true
+    }
+  }
+}

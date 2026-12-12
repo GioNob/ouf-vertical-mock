@@ -1,0 +1,19 @@
+{
+  "schema": "ouf.vertical-mock-domain.v1",
+  "collections": [{
+    "collection": "sportelli",
+    "title": "Registro degli sportelli sintetici",
+    "idPrefix": "SP-",
+    "delta": {"modes":["SNAPSHOT","CURSOR"],"defaultMode":"CURSOR","deletions":"EXPLICIT"},
+    "generation": {"count":0,"create":25,"update":70,"delete":5,"duplicate":0,"late":0,"maxLateness":"PT0S"},
+    "fields": [
+      {"name":"id","type":"string","nullable":false,"description":"Identificativo interno del record.","generator":{"kind":"id"}},
+      {"name":"codice","type":"string","nullable":false,"description":"Codice di riferimento.","generator":{"kind":"template","pattern":"SP-{int:1..300}"}},
+      {"name":"nome","type":"string","nullable":false,"description":"Nome di riferimento.","generator":{"kind":"template","pattern":"Voce SP-{int:1..300}"}},
+      {"name":"tipo","type":"string","nullable":false,"description":"Categoria del servizio.","generator":{"kind":"choice","values":["A","B"]}},
+      {"name":"posti","type":"integer","nullable":false,"description":"Capienza dichiarata.","generator":{"kind":"integer","min":1,"max":90,"varies":"REVISION"}},
+      {"name":"aggiornato","type":"datetime","nullable":false,"description":"Ultimo aggiornamento.","generator":{"kind":"datetime","source":"CHANGED_AT"}},
+      {"name":"scadenza","type":"date","nullable":true,"description":"Fine validità, se prevista.","generator":{"kind":"date","from":"2027-01-01","to":"2029-12-31","nullPercent":25}}
+    ]
+  }]
+}

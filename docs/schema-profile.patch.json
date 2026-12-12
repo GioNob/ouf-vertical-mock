@@ -1,0 +1,111 @@
+{
+  "paths": {
+    "/collections/{c}/schema": {
+      "get": {
+        "responses": {
+          "409": {
+            "$ref": "#/components/responses/SchemaDrift"
+          }
+        }
+      }
+    },
+    "/collections/{c}/items": {
+      "get": {
+        "responses": {
+          "403": {
+            "$ref": "#/components/responses/SchemaOnly"
+          },
+          "409": {
+            "$ref": "#/components/responses/SchemaDrift"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "responses": {
+      "SchemaOnly": {
+        "description": "Profilo sintetico limitato ai metadati.",
+        "headers": {
+          "X-Schema-Version": {
+            "$ref": "#/components/headers/SchemaVersion"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "SCHEMA_ONLY"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "SchemaDrift": {
+        "description": "Dominio o schema divergente dalla fixture abilitata.",
+        "headers": {
+          "X-Schema-Version": {
+            "$ref": "#/components/headers/SchemaVersion"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "SCHEMA_DRIFT"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "CollectionSchema": {
+        "properties": {
+          "projection": {
+            "description": "Solo per il profilo sintetico SCHEMA negoziato. Documento dichiarativo prima della risoluzione locale.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "operation",
+              "typeName",
+              "version",
+              "key",
+              "document"
+            ],
+            "properties": {
+              "operation": {
+                "type": "string"
+              },
+              "typeName": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              },
+              "key": {
+                "type": "array",
+                "const": [
+                  "/id"
+                ]
+              },
+              "document": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -17,6 +17,7 @@ type config struct {
 	ReadInterval              time.Duration
 	ClockControl              bool
 	V3Fixtures                bool
+	SchemaFixture             *schemaFixture
 	ReadToken, AdminToken     [32]byte
 }
 
@@ -143,6 +144,9 @@ func loadConfig() (config, error) {
 	case "disabled":
 	default:
 		return c, fmt.Errorf("invalid OUF_MOCK_V3_FIXTURES")
+	}
+	if c.SchemaFixture, err = loadSchemaFixture(c, setting("SCHEMA_PROFILE", "disabled")); err != nil {
+		return c, err
 	}
 	if c.ReadToken, err = tokenFile("READ_TOKEN_FILE"); err != nil {
 		return c, err
